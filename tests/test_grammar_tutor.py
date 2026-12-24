@@ -1,0 +1,231 @@
+"""Offline English teaching engine: grammar rules, grading heuristics, demo tutor, curriculum."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.ai import curriculum as C
+from app.ai import grammar_rules as G
+from app.ai import tutor as T
+
+
+# ── Grammar checker ────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("wrong", "right", "needle_in_explanation"),
+    [
+        ("She don't like tea.", "She doesn't like tea.", "doesn't"),
+        ("He go to office every day.", "He goes to office every day.", "-s or -es"),
+        ("I am agree with you.", "I agree with you.", "Agree"),
+        ("We discussed about the plan.", "We discussed the plan.", "Discuss"),
+        ("He is go to school.", "He is going to school.", "-ing"),
+        ("There is many books on the table.", "There are many books on the table.", "there are"),
+        ("I bought a apple yesterday.", "I bought an apple yesterday.", "an"),
+        ("I did not went to school yesterday.", "I did not go to school yesterday.", "base verb"),
+        ("I am living here since five years.", "I am living here for five years.", "for"),
+    ],
+)
+def test_check_grammar_fixes_common_mistakes(wrong, right, needle_in_explanation):
+    corrected, corrections = G.check_grammar(wrong)
+    assert corrected == right
+    assert corrections, wrong
+    first = corrections[0]
+    assert first.original and first.corrected
+    assert needle_in_explanation.lower() in first.explanation.lower()
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Yesterday I went to the market with my sister.",
+        "I am learning English because I want to speak confidently.",
+        "She is knowing the answer.",  # not covered by the rule set — left untouched
+        "she likes to play cricket",  # lowercase is not a grammar error
+    ],
+)
+def test_check_grammar_leaves_correct_sentences_alone(sentence):
+    corrected, corrections = G.check_grammar(sentence)
+    assert corrected == sentence
+    assert corrections == []
+
+
+def test_has_english_content():
+    assert G.has_english_content("I am fine") is True
+    assert G.has_english_content("hello") is False
+    assert G.has_english_content("1234") is False
+    assert G.has_english_content("नमस्ते") is False
+
+
+# ── Choice grading ─────────────────────────────────────────────────────
+
+
+OPTIONS = ["go", "goes", "going", "gone"]
+
+
+@pytest.mark.parametrize("answer", ["B", "b", "goes", "B) goes", "answer: goes"])
+def test_grade_choice_accepts_letter_or_text(answer):
+    ok, understood, feedback = T.grade_choice(answer, "B", OPTIONS, "He goes.")
+    assert (ok, understood) == (True, True)
+    assert "Correct" in feedback
+
+
+def test_grade_choice_marks_wrong_answer():
+    ok, understood, feedback = T.grade_choice("A", "B", OPTIONS, "He goes.")
+    assert (ok, understood) == (False, True)
+    assert "Not quite" in feedback
+    assert "B (goes)" in feedback
+    assert "He goes." in feedback
+
+
+def test_grade_choice_unclear_answer():
+    ok, understood, _ = T.grade_choice("banana", "B", OPTIONS, "He goes.")
+    assert (ok, understood) == (False, False)
+
+
+def test_parse_choice_returns_none_for_non_choice():
+    assert T.parse_choice("banana", OPTIONS) is None
+    assert T.parse_choice("C", OPTIONS) == "C"
+
+
+# ── Heuristic grading (demo mode, no LLM) ──────────────────────────────
+
+
+def test_heuristic_grade_sentence_accepts_good_sentence():
+    res = T.heuristic_grade_sentence(
+        "Write a sentence using 'commute'.",
+        "I commute to work by metro every morning.",
+        "commute",
+    )
+    assert res.is_correct is True
+    assert res.score >= 0.7
+    assert res.corrections == []
+
+
+def test_heuristic_grade_sentence_needs_target_word():
+    res = T.heuristic_grade_sentence(
+        "Write a sentence using 'commute'.",
+        "I go to the office by bus every single morning.",
+        "commute",
+    )
+    assert res.is_correct is False
+    assert "commute" in res.feedback
+
+
+def test_heuristic_grade_sentence_flags_grammar_slip():
+    res = T.heuristic_grade_sentence(
+        "Write a sentence using 'commute'.",
+        "I commute to work and he go by bus every day.",
+        "commute",
+    )
+    # Still a pass (the word is used well) but the small slip is flagged and explained.
+    assert res.is_correct is True
+    assert res.corrections
+    assert res.corrections[0]["original"] == "he go"
+    assert res.corrections[0]["corrected"] == "he goes"
+    assert "Small fix" in res.feedback
+
+
+def test_heuristic_grade_speaking_rewards_full_answers():
+    long_answer = (
+        "Every morning I wake up at six o'clock, drink a cup of tea, read the news for ten minutes "
+        "and then I commute to work by metro."
+    )
+    res = T.heuristic_grade_speaking("Tell me about your morning routine.", long_answer)
+    assert res.is_correct is True
+    assert res.score >= 0.6
+
+
+def test_heuristic_grade_speaking_short_answer_fails():
+    res = T.heuristic_grade_speaking("Tell me about your morning routine.", "I wake up.")
+    assert res.is_correct is False
+
+
+async def test_grade_sentence_without_llm_uses_heuristics():
+    res = await T.grade_sentence(None, "Use 'commute' in a sentence.", "I commute by metro every day.", "commute")
+    assert res.is_correct is True
+
+
+async def test_grade_speaking_without_llm_uses_heuristics():
+    res = await T.grade_speaking(None, "Describe your day.", "I woke up early and I went to the market with my friends.")
+    assert res.is_correct is True
+
+
+# ── Demo tutor replies ─────────────────────────────────────────────────
+
+
+def test_demo_tutor_explains_vocab_word():
+    out = T.demo_tutor_reply("What is the meaning of commute?")
+    assert "commute" in out["reply"].lower()
+    assert "travel regularly" in out["reply"].lower()
+    assert out["corrections"] == []
+
+
+def test_demo_tutor_handles_unknown_word():
+    out = T.demo_tutor_reply("meaning of zyzzyva")
+    assert "offline word bank" in out["reply"].lower()
+
+
+def test_demo_tutor_corrects_requested_sentence():
+    out = T.demo_tutor_reply("Is this correct: She don't like tea.")
+    assert "She doesn't like tea." in out["reply"]
+    assert out["corrections"]
+    assert out["corrections"][0]["original"] == "She don't"
+    assert out["corrections"][0]["corrected"] == "She doesn't"
+
+
+def test_demo_tutor_confirms_correct_sentence():
+    out = T.demo_tutor_reply("Is this correct: I went to the market yesterday.")
+    assert "looks correct" in out["reply"].lower()
+    assert out["corrections"] == []
+
+
+def test_demo_tutor_fixes_mistake_in_free_sentence():
+    out = T.demo_tutor_reply("She go to office every day and she don't like tea.")
+    assert out["corrections"]
+    assert "corrected sentence" in out["reply"].lower()
+
+
+def test_demo_tutor_prompts_english_for_non_english_input():
+    out = T.demo_tutor_reply("12345")
+    assert "practising in english" in out["reply"].lower()
+
+
+def test_demo_tutor_praises_clean_sentence():
+    out = T.demo_tutor_reply("Yesterday I went to the market with my sister.")
+    assert "clear and correct" in out["reply"].lower()
+    assert out["corrections"] == []
+
+
+# ── Curriculum ─────────────────────────────────────────────────────────
+
+
+def test_curriculum_has_ten_valid_lessons_per_level():
+    assert C.validate_bank() == []
+    for level in C.LEVEL_ORDER:
+        assert C.lesson_count(level) == 10
+        for index in range(10):
+            lesson = C.get_lesson(level, index)
+            for key in ("topic", "concept", "examples", "grammar", "vocab", "vocab_quiz", "sentence", "speaking"):
+                assert lesson.get(key), f"{level}[{index}] missing {key}"
+            assert len(lesson["grammar"]) >= 2
+            assert len(lesson["vocab"]) == 3
+            for q in lesson["grammar"] + [lesson["vocab_quiz"]]:
+                assert 2 <= len(q["options"]) <= 4
+                assert q["answer"] in "ABCD"[: len(q["options"])]
+            assert lesson["vocab_quiz"]["options"]
+            assert lesson["sentence"]["target"]
+
+
+def test_next_topic_wraps_within_the_level():
+    assert C.next_topic("beginner", 0) == C.get_lesson("beginner", 0)["topic"]
+    assert C.next_topic("beginner", 1) == C.get_lesson("beginner", 1)["topic"]
+    # After the 10th lesson the bank starts again from the first topic of that level.
+    assert C.next_topic("beginner", 10) == C.get_lesson("beginner", 0)["topic"]
+    assert C.next_topic("advanced", 12) == C.get_lesson("advanced", 2)["topic"]
+
+
+def test_word_forms_include_common_inflections():
+    forms = T.word_forms("commute")
+    assert "commute" in forms
+    assert "commuting" in forms or "commuted" in forms

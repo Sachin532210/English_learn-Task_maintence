@@ -1,0 +1,10 @@
+# Public edge for SAISH. Caddy obtains and renews a Let's Encrypt certificate
+# for SAISH_DOMAIN automatically (HTTP :80 / HTTPS :443) and redirects HTTP to HTTPS.
+{$SAISH_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+	log {
+		output stdout
+		format console
+	}
+}

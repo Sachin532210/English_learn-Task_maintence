@@ -1,0 +1,74 @@
+# SAISH in Docker: MySQL 8 + the FastAPI app + Caddy (automatic HTTPS).
+#
+#   cp .env.example .env    # then fill in the values listed in README → Docker deployment
+#   docker compose up -d --build
+#
+# The host is assumed to be the public machine (here: IPv6-only). The app and
+# Caddy use host networking so they can bind/connect over IPv6 without extra
+# Docker IPv6 setup; the app listens on 127.0.0.1 only and Caddy is the public
+# edge on :80 / :443. MySQL stays on the private compose network and is
+# published on loopback (127.0.0.1:3307) for the app container.
+name: saish
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_DATABASE: saish
+      MYSQL_USER: saish
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    ports:
+      - "127.0.0.1:3307:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - saish
+
+  app:
+    build: .
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    environment:
+      DATABASE_URL: mysql+aiomysql://saish:${MYSQL_PASSWORD}@127.0.0.1:3307/saish?charset=utf8mb4
+      DATA_DIR: /app/data
+    volumes:
+      - app_data:/app/data
+    command: ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      SAISH_DOMAIN: ${SAISH_DOMAIN:?set SAISH_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  mysql_data:
+  app_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  saish:
