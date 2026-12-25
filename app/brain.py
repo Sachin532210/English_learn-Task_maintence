@@ -119,7 +119,11 @@ _VOICE_OFF_RE = re.compile(
     r"\b(?:turn|switch|put)\s+off\s+(?:the\s+)?voice\b|\bdisable\s+voice\b|\bvoice\s+(?:replies|notes?)\s+off\b"
     r"|\bstop\s+(?:the\s+)?voice\s+(?:replies|notes?)\b|\bvoice\s+mode\s+off\b|\bno\s+voice\b|\boff\s+voice\b",
 )
-_NAME_RE = re.compile(r"^(?:call me|my name is|name is|change my name to)\s+([A-Za-z][A-Za-z .'\-]{1,40})$", re.I)
+_NAME_RE = re.compile(
+    r"^(?:call me|my name is|name is|(?:change|set|update)\s+(?:my\s+)?name(?:\s+to)?|change my name to)\s+"
+    r"([A-Za-z][A-Za-z .'\-]{1,40})$",
+    re.I,
+)
 _LESSON_TIME_RE = [
     re.compile(r"^(?:please\s+)?(?:change|set|update|move)?\s*(?:my\s+|the\s+)?(?:daily\s+)?(?:lesson|class|practice|study)\s*(?:time|reminder)?\s*(?:to|at|for|=|:)\s*(.+)$", re.I),
     re.compile(r"^(?:please\s+)?(?:send|deliver|drop)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:daily\s+)?(?:lesson|class|practice)\s+(?:at|by)\s+(.+)$", re.I),

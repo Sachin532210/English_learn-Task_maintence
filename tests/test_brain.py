@@ -946,6 +946,14 @@ async def test_short_replies_and_crm_requests_get_honest_answers(db, brain, user
     assert res.intent == "lesson_info"
     assert "*start lesson*" in res.replies[0]
 
+    res = await say(db, brain, user, "change name kumar")
+    assert res.intent == "settings"
+    assert "Kumar" in res.replies[0] and user.name == "Kumar"
+
+    res = await say(db, brain, user, "hello colud you show leads")
+    assert res.intent == "out_of_scope"
+    assert "can't manage sales leads" in res.replies[0]
+
 
 async def test_remove_that_200_on_food_today_deletes_last_expense(db, brain, user_factory):
     user = await user_factory(name="Sachin")

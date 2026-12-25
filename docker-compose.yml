@@ -36,7 +36,11 @@ services:
       - saish
 
   app:
-    build: .
+    build:
+      context: .
+      # Host networking lets the build's DNS/apt work on IPv6-only hosts where the
+      # Docker bridge can't reach the host's systemd-resolved stub (127.0.0.53).
+      network: host
     restart: unless-stopped
     network_mode: host
     env_file: .env
