@@ -250,9 +250,10 @@ def heuristic_grade_speaking(prompt: str, answer: str, tip: str = "") -> GradeRe
 
 _GRADE_SYSTEM = """You are SAISH, a warm, accurate English teacher for Indian learners.
 Grade the student's answer for the task. Be encouraging but honest. Reply ONLY with JSON:
-{"score": <0-100>, "correct": <true|false>, "feedback": "<2-3 short sentences>",
+{"score": <0-100>, "correct": <true|false>, "feedback": "<1-2 short sentences>",
  "corrections": [{"original": "<wrong part>", "corrected": "<fixed part>", "category": "grammar|vocabulary|spelling|sentence|speaking", "explanation": "<short reason>"}]}
 Rules: corrections lists only real mistakes; if the answer is good, return an empty list.
+Do not ask the student to add more details, reasons or examples.
 For open sentence tasks require the target word to be used correctly and at least 4 words."""
 
 
@@ -493,6 +494,16 @@ def _norm_short(text: str) -> str:
     return re.sub(r"\s+", " ", s).lower()
 
 
+_SMALL_TALK_RE = re.compile(
+    r"^(?:(?:good\s+(?:morning|afternoon|evening)|hi+|hey+|hello+|namaste|hola|yo)"
+    r"(?:\s+there)?(?:\s+saish)?[\s,!.]*)?"
+    r"(?:how\s+are\s+you(?:\s+doing)?|how(?:'s|\s+is)\s+it\s+going|how\s+do\s+you\s+do|"
+    r"what(?:'s|\s+is)?\s*up|what\s+are\s+you\s+doing|how\s+was\s+your\s+day|how\s+are\s+things)"
+    r"(?:\s+(?:today|now|these\s+days|saish))?[\s,.!?]*$",
+    re.I,
+)
+
+
 _MENU_HINT = (
     "Say *menu* to see everything I can do: English lessons, grammar checks, expenses, tasks and reminders."
 )
@@ -557,7 +568,7 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
                 "corrections": corrections,
             }
         return {
-            "reply": "This looks correct to me — nice work! Want to make it sound even more natural? Try adding a reason or an example.",
+            "reply": "This looks correct to me — nice work!",
             "corrections": [],
         }
 
@@ -702,6 +713,11 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
     if looks_like_unsupported_request(raw):
         return {"reply": _FALLBACK_REPLY, "corrections": []}
 
+    # Greetings and small talk ("Hey how are you", "How are you doing?") are chat,
+    # not an English sentence to grade — answer briefly and naturally.
+    if _SMALL_TALK_RE.match(raw):
+        return {"reply": "I'm doing great, thanks! 😊 How are you?", "corrections": []}
+
     if raw.rstrip().endswith("?") or _QUESTION_START_RE.match(raw.strip()):
         return {
             "reply": (
@@ -715,10 +731,7 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
         return {"reply": _FALLBACK_REPLY, "corrections": []}
 
     return {
-        "reply": (
-            "That sentence is clear and correct — well done! "
-            "Now stretch yourself: add one more detail to it, or ask me the meaning of a new word."
-        ),
+        "reply": "That sentence is clear and correct — well done!",
         "corrections": [],
     }
 
@@ -802,8 +815,8 @@ Decide what the user's message means and write your reply. Return ONLY valid JSO
 }}
 
 Intent guide:
-- "tutor": English questions (meaning, grammar explanation, translation, "how do I say…", differences between words), requests to correct/improve English. ALWAYS list the user's English mistakes in "corrections" (empty list if correct) and give a helpful, accurate reply. Keep explanations simple and add one short example.
-- "chat": greetings, thanks, small talk, "how are you". Reply warmly; gently invite English practice. Correct any clear mistakes via "corrections".
+- "tutor": English questions (meaning, grammar explanation, translation, "how do I say…", differences between words), requests to correct/improve English. ALWAYS list the user's English mistakes in "corrections" (empty list if correct) and give a short, accurate reply. Keep it concise: 1-2 sentences; add an example only if the user asks for one.
+- "chat": greetings, thanks, small talk, "how are you". Reply warmly and briefly (1-2 sentences); gently invite English practice only when it fits. Never grade a greeting or small talk as an English sentence. Correct any clear mistakes via "corrections".
 - "log_expense": the user is recording money they spent: args {{"amount": number in rupees or null, "category": one of Food, Groceries, Transport, Shopping, Bills & Utilities, Rent, Health, Entertainment, Education, Travel, Personal Care, Gifts & Donations, Other, "note": short label, "date": "today"|"yesterday"|"YYYY-MM-DD"}}.
 - "query_expenses": asking about spending totals: args {{"period": "today"|"yesterday"|"week"|"last_week"|"month"|"last_month", "category": category or null}}.
 - "delete_last_expense": remove the most recently logged expense.
@@ -815,6 +828,7 @@ Intent guide:
 - "unknown": anything you truly cannot classify; still write a helpful "reply".
 
 For "tutor"/"chat"/"unknown", "reply" must NOT repeat the corrections as a list (the app appends them separately) — just teach/praise naturally.
+When the user asks to check or correct a sentence: if it is correct, reply simply "This is correct — well done!" (do NOT suggest adding details, reasons or examples). If it needs fixing, give the corrected sentence and at most a one-line reason; do not ask the student to add more details unless they asked for improvement tips.
 Today is {today}. Use this to resolve dates.
 The user may write in Thanglish (Tamil words typed in Latin letters, e.g. "inniki food ku 200 selavu aachu", "naalaikku 7 manikku remind pannu", "english epdi improve pannalam"). Understand it and classify the intent exactly as if it were English, but always write "reply" in clear English because you are their English tutor. When the user asks what a Thanglish/Tamil word means ("meaning of seri"), explain that word — do not treat it as a spelling error. Put only real English mistakes in "corrections"; never list Thanglish or Tamil words as mis-spelled English."""
 

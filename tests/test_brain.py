@@ -466,10 +466,14 @@ async def test_demo_tutor_meaning_word_bank_and_small_talk(db, brain, user_facto
     assert res.replies[0].startswith("Let's keep practising in English! Try telling me one sentence about your day")
 
     res = await say(db, brain, user, "Yesterday I went to the market with my sister.")
-    assert res.replies[0] == (
-        "That sentence is clear and correct — well done! "
-        "Now stretch yourself: add one more detail to it, or ask me the meaning of a new word."
-    )
+    assert res.replies[0] == "That sentence is clear and correct — well done!"
+
+    # Greetings / small talk are answered naturally, never graded as a sentence.
+    res = await say(db, brain, user, "Hey how are you")
+    assert res.intent == "tutor"
+    assert res.replies[0] == "I'm doing great, thanks! 😊 How are you?"
+    assert "clear and correct" not in res.replies[0].lower()
+    assert "detail" not in res.replies[0].lower()
 
     res = await say(db, brain, user, "How do you pronounce schedule?")
     assert res.replies[0].startswith("Pronunciation tip: break the word into syllables")

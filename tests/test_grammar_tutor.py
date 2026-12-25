@@ -185,8 +185,16 @@ def test_demo_tutor_corrects_requested_sentence():
 
 def test_demo_tutor_confirms_correct_sentence():
     out = T.demo_tutor_reply("Is this correct: I went to the market yesterday.")
-    assert "looks correct" in out["reply"].lower()
+    assert out["reply"] == "This looks correct to me — nice work!"
     assert out["corrections"] == []
+
+
+def test_demo_tutor_handles_small_talk_without_grading_it():
+    for text in ("Hey how are you", "How are you doing?", "hey there how are you", "how are you today"):
+        out = T.demo_tutor_reply(text)
+        assert out["reply"] == "I'm doing great, thanks! 😊 How are you?", text
+        assert "correct" not in out["reply"].lower(), text
+        assert "detail" not in out["reply"].lower(), text
 
 
 def test_demo_tutor_fixes_mistake_in_free_sentence():
@@ -202,7 +210,8 @@ def test_demo_tutor_prompts_english_for_non_english_input():
 
 def test_demo_tutor_praises_clean_sentence():
     out = T.demo_tutor_reply("Yesterday I went to the market with my sister.")
-    assert "clear and correct" in out["reply"].lower()
+    assert out["reply"] == "That sentence is clear and correct — well done!"
+    assert "detail" not in out["reply"].lower()
     assert out["corrections"] == []
 
 
