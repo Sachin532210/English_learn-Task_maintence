@@ -23,6 +23,7 @@ export default function SettingsModal({ appState, profile, onClose, onSaved, toa
   const [level, setLevel] = useState(profile.level);
   const [nativeLanguage, setNativeLanguage] = useState(profile.native_language || 'english');
   const [voiceReplies, setVoiceReplies] = useState(!!profile.voice_replies);
+  const [quiet, setQuiet] = useState(!!profile.quiet);
   const [lessonTime, setLessonTime] = useState(profile.lesson_time || '07:30');
   const [summaryTime, setSummaryTime] = useState(profile.summary_time || '21:00');
   const [timezone, setTimezone] = useState(profile.timezone || 'Asia/Kolkata');
@@ -64,6 +65,7 @@ export default function SettingsModal({ appState, profile, onClose, onSaved, toa
           level,
           native_language: nativeLanguage,
           voice_replies: voiceReplies,
+          quiet,
           lesson_time: lessonTime,
           summary_time: summaryTime,
           timezone,
@@ -164,6 +166,19 @@ export default function SettingsModal({ appState, profile, onClose, onSaved, toa
                 onChange={(e) => setSummaryTime(e.target.value)}
               />
             </label>
+
+            <div className="field span-2">
+              <span>Daily messages</span>
+              <label className="switch">
+                <input type="checkbox" checked={quiet} onChange={(e) => setQuiet(e.target.checked)} />
+                <span className="track" aria-hidden="true" />
+                <span className="sw-label">Pause scheduled lesson drops and evening summaries</span>
+              </label>
+              <span className="form-hint">
+                You can still message SAISH anytime (say <em>start lesson</em>). On WhatsApp, send <em>mute</em> or
+                <em> unmute</em> to switch this.
+              </span>
+            </div>
 
             <div className="field span-2">
               <span>Voice</span>

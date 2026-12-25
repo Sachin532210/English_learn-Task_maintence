@@ -13,14 +13,27 @@ Cloud API number and an OpenAI-compatible API key.
 
 ## What it does
 
-**English learning (the main priority)**
-- Built-in curriculum: **10 lessons per level × 3 levels (A1–A2, B1–B2, C1)**, each daily lesson
-  is 5 quick questions (~5 minutes): 2 grammar multiple-choice, 1 vocabulary, 1 sentence
-  formation and 1 "say it" speaking prompt.
+**English learning (the main priority)** — SuperFluency-style spoken English course
+- **7-step daily lesson** (~20 min SuperFluency flow): 2 grammar steps (the first teaches
+  today's point), sentence jumble, translate from your native language, optional error fix,
+  vocabulary, spaced-repetition review, then write a sentence and `speak` it. Built-in
+  curriculum of **10 lessons per level × 3 levels (A1–A2, B1–B2, C1)**; a daily lesson is a
+  handful of quick questions (`estimated_minutes` scales with length).
+- **Real-life roleplay**: `roleplay` starts a conversation (café, shopping, job interview,
+  doctor, directions, hotel, taxi, bank, small talk, airport). Each turn is graded for
+  relevance, grammar and fullness; say `hint` or `end roleplay`, or `roleplay list` to pick one.
+- **Speaking report**: after a lesson or roleplay, `report` shows your latest speaking report
+  (scores per skill, strengths, what to practise next).
+- **Native-language support**: pick one of 12 native languages during onboarding
+  (`native tamil`, `native hindi`, …) and translations/explanations use it. Type in
+  **Thanglish** any time and SAISH understands; replies come back in English.
+- **Gems & badges**: earn gems for correct answers (+5 daily, +3 perfect, +3 review, roleplay
+  turns) and unlock badges; shown in the dashboard Progress view.
 - Chat naturally in English any time and get gentle **grammar correction with a short
   explanation** of the mistake; slips are saved to a mistakes notebook you can drill with
   `review`.
-- Spaced-repetition vocabulary bank (words from lessons come back for revision).
+- Spaced-repetition vocabulary bank (1, 2, 4, 7, 14, 30, 60, 120-day ladder; words from
+  lessons come back for revision).
 - Daily streak, scores per skill, 28-day calendar, trend, next topic.
 
 **Tasks & reminders**
@@ -54,8 +67,8 @@ Cloud API number and an OpenAI-compatible API key.
   mode** that reads replies aloud (server TTS or the browser's `speechSynthesis`).
 
 **Dashboard** (`/`) — *Today* (daily overview + summary), *Chat* (same thread as WhatsApp, with
-text + voice), *Progress*, *Tasks*, *Money*, *Settings* (name, level, voice replies, lesson
-time, summary time, timezone). Works on desktop and mobile.
+text + voice), *Progress*, *Tasks*, *Money*, *Settings* (name, WhatsApp number, level, native language, voice
+replies, daily messages on/off, lesson time, summary time, timezone). Works on desktop and mobile.
 
 ---
 
@@ -119,31 +132,41 @@ transcript would contain).
 
 | Say | What happens |
 | --- | --- |
-| `start lesson` | Starts today's 5-question lesson |
+| `start lesson` | Starts today's 7-step SuperFluency lesson |
 | `A` / `B` / `C` / `D` (or the full option) | Answers the current question; wrong answers are explained |
+| `roleplay` / `roleplay interview` | Starts a real-life roleplay (`roleplay list` shows all scenarios) |
+| `hint` / `end roleplay` | Hint for the current question or roleplay turn; finish the roleplay |
+| `report` | Your latest speaking report |
 | `review` | Drills your open mistakes |
-| `progress` | Streak, scores, words due for revision, mistakes |
+| `progress` | Streak, scores, gems, badges, words due for revision, mistakes |
 | `mistakes` | Lists recent corrections |
-| `She don't like tea.` | Chat tutor: corrected sentence + why |
+| `She don't like tea.` | Chat tutor: corrected sentence + why (and honest "not sure" for commands/fragments) |
+| `change name kumar` / `call me Asha` | Change what SAISH calls you |
 | `level beginner` / `intermediate` / `advanced` | Switch curriculum level (a ready plan refreshes) |
+| `native tamil` / `native hindi` … | Pick your native language for translations & explanations |
 | `voice on` / `voice off` | Send voice notes along with text replies (when TTS is live) |
-| `call me Asha` | Change what SAISH calls you |
 | `lesson time 6:30 am`, `summary time 9 pm` | Change daily lesson drop / evening summary time |
+| `mute` / `unmute` | Pause / resume scheduled daily lesson drops and evening summaries |
 | `settings`, `menu`, `summary`, `pause` | Settings, menu, today's wrap-up, pause an active lesson |
+| `What's my name`, `What can you do`, `Thanglish` | Small talk & help answered directly (also during roleplay) |
 
 **Money**
 
 `I spent ₹200 on food today` · `paid 300 for cab yesterday` · `add expense 1.5k on groceries` ·
 `expenses today` · `spending this week` · `on food this month` · `expenses yesterday` ·
-`delete last expense` / `undo last expense`
+`delete last expense` / `undo last expense` · `Remove that 200 on food today` · `remove it` /
+`undo` (removes the last expense, or the last task if none)
 
 If the amount is missing ("I spent on food"), SAISH asks for just the number and then saves it.
 
 **Tasks**
 
 `remind me to call mom tomorrow at 7 pm` · `add task pay electricity bill by Friday 6 pm` ·
-`remind me to go to gym every morning at 6` · `task: buy milk` · `my tasks` · `done 1` ·
-`delete 1` · `delete last task`
+`remind me to go to gym every morning at 6` · `task: buy milk` · `add a task` (asks what the
+task is) · `my tasks` · `done 1` · `delete 1` · `delete last task`
+
+**Out of scope:** sales-lead / CRM requests (`show leads`, `add a lead`, …) get a clear note
+that SAISH is an English tutor and personal assistant, not a CRM — never fake praise.
 
 ---
 
@@ -325,6 +348,37 @@ the window is still open, otherwise logged/persisted).
 `data/audio/in`, transcribed, logged as the inbound message text and processed by the same
 brain. If transcription isn't available the user gets a short "type it instead" reply.
 
+### 3. Docker deployment (production)
+
+`docker-compose.yml` runs three services on one host:
+
+| Service | Image / build | Role |
+| --- | --- | --- |
+| `db` | `mysql:8.0` | MySQL on `127.0.0.1:3307` (docker volume `mysql_data`), health-checked |
+| `app` | `Dockerfile` (`python:3.11-slim` + `ffmpeg`) | FastAPI + built dashboard on `127.0.0.1:8000` (host network), non-root user, `HEALTHCHECK` on `/health`; data volume `app_data` → `/app/data` |
+| `caddy` | `caddy:2-alpine` | Automatic HTTPS reverse proxy (`Caddyfile`), port 80/443, host network |
+
+```bash
+# On a server with Docker + Compose (IPv6-only works: set SAISH_DOMAIN to an AAAA record or sslip.io)
+cp .env.example .env     # fill in secrets: MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD, WhatsApp, dashboard, LLM
+# SAISH_DOMAIN=2602-ffd5-734-1--a.sslip.io   → free wildcard DNS for an IPv6 address
+docker compose up -d --build
+docker compose ps        # db + app healthy, caddy running
+curl -s http://127.0.0.1:8000/health
+```
+
+- `app` uses `DATABASE_URL=mysql+aiomysql://saish:${MYSQL_PASSWORD}@127.0.0.1:3307/saish?charset=utf8mb4`.
+- Caddy requests the TLS certificate automatically and proxies `/webhook`, `/api`, `/` to the app.
+- Meta's webhook callback URL is `https://<SAISH_DOMAIN>/webhook` with the same
+  `WHATSAPP_VERIFY_TOKEN`.
+- Update: sync changed files (or `git pull`) under `/opt/saish`, then
+  `docker compose up -d --build app`.
+- Upgrade note for existing volumes: `Base.metadata.create_all` only creates missing tables, not
+  new columns. Add them once, e.g.
+  `ALTER TABLE users ADD COLUMN native_language VARCHAR(20) DEFAULT 'english', ADD COLUMN gems INT DEFAULT 0, ADD COLUMN badges JSON;`
+  and `ALTER TABLE plans ADD COLUMN report JSON;` (or reset the dev volumes with
+  `docker compose down -v` on a fresh install).
+
 ---
 
 ## Project structure
@@ -336,24 +390,28 @@ app/
   database.py          Async engine/session factory, init_db
   models.py            SQLAlchemy 2 models: users, plans, plan_items, vocab_items, mistakes,
                        expenses, tasks, messages, scheduled_logs
-  brain.py             The conversation brain: onboarding, settings, lesson flow, expenses, tasks,
-                       grammar tutor, pending-question context, LLM fallback
+  brain.py             The conversation brain: onboarding, settings, lesson flow, roleplay, expenses,
+                       tasks, grammar tutor, pending-question context, LLM fallback
   scheduler.py         Background loop: task reminders, daily lesson drops, evening summaries (idempotent)
   notifier.py          Persists outbound messages, sends via WhatsApp, optional TTS voice note
   whatsapp.py          Cloud API client, webhook parsing, signature verification
   timeutil.py          UTC helpers, timezone conversion, money/date formatting (₹, Indian grouping)
   services/
     parser.py          Rule-based intent/date/amount/category/time parsing
-    english.py         Curriculum delivery, grading, streak, SRS vocabulary, mistakes, progress
+    english.py         Curriculum delivery, SuperFluency 7-step plan, grading, streak, SRS, gems, report
+    roleplay.py        Real-life roleplay sessions: turns, grading, hints, completion
     expenses.py        Expense CRUD, category totals, period summaries
     tasks.py           Task CRUD, recurrence, due reminders, formatting
     summary.py         Daily "your day, wrapped" summary
+    tanglish.py        Thanglish (Tamil in Latin script) → English normalisation
     users.py           Get-or-create user
   ai/
     curriculum.py      Lesson bank (10 × 3 levels), vocabulary, examples
+    scenarios.py       10 roleplay scenarios (café, shopping, interview, doctor, …)
+    native.py          Native-language labels + translation banks (12 languages)
     grammar_rules.py   Heuristic grammar checker + explanations (demo mode)
-    tutor.py           Chat-tutor orchestration (rules first, LLM when live)
-    llm.py             OpenAI-compatible client (chat, Whisper transcription, TTS)
+    tutor.py           Chat tutor orchestration (rules first, LLM when live)
+    llm.py             OpenAI-compatible client (chat, Whisper transcription, TTS) + endpoint cooldowns
     speech.py          STT/TTS availability, ffmpeg mp3 → ogg/opus conversion
   routers/
     webhook.py         GET /webhook verify, POST /webhook (HMAC, dedupe, background processing)
@@ -363,8 +421,11 @@ frontend/              React 19 + Vite 8 source (plain JSX, homemade hash router
 scripts/
   mysql_dev.ps1        Project-owned local MySQL 8 (port 3307): init | start | stop | restart | status | reset
   seed_demo.py         Believable demo history for the dashboard account
-tests/                 297 pytest tests (see below)
+tests/                 pytest suite (see below)
 data/                  Runtime data: MySQL files, audio/in, audio/out (git-ignored)
+Dockerfile             Production image (python:3.11-slim, ffmpeg, non-root)
+docker-compose.yml     db + app + caddy stack
+Caddyfile              Automatic-HTTPS reverse proxy for {$SAISH_DOMAIN}
 ```
 
 ### How a message flows
@@ -374,16 +435,18 @@ data/                  Runtime data: MySQL files, audio/in, audio/out (git-ignor
    `Brain.handle_text` → persist outbound replies → send via `WhatsAppClient` (text or
    TTS voice note).
 2. **Dashboard chat**: `POST /api/chat/send` (or `/api/chat/voice` for an uploaded recording) →
-   the same `Brain.handle_text` → replies stored and returned. Optional `voice: true` asks for
-   a spoken reply (TTS audio URL when live, browser speech synthesis otherwise).
+   the same `Brain.handle_text` → replies stored and returned, **never pushed to WhatsApp**
+   (`deliver=False`). Optional `voice: true` asks for a spoken reply (TTS audio URL when live,
+   browser speech synthesis otherwise).
 3. The **scheduler** ticks every `SCHEDULER_INTERVAL` seconds and sends anything that is due
    (task reminders, lesson drops at `lesson_time`, summary at `summary_time`); a
    `scheduled_logs` table keeps each job idempotent per user per day / task occurrence.
 
 ### Dashboard API (under `/api`)
 
-`GET /state` · `PATCH /profile` (name, level, voice_replies, lesson_time, summary_time,
-timezone) · `GET /overview` · `GET /progress` · `POST /mistakes/{id}/resolve` ·
+`GET /state` · `PATCH /profile` (name, level, native_language, voice_replies, quiet,
+lesson_time, summary_time, timezone, whatsapp_number) · `GET /overview` · `GET /progress` ·
+`POST /mistakes/{id}/resolve` ·
 `POST /mistakes/{id}/reopen` · `GET /expenses?period=...&category=...` · `POST /expenses` ·
 `DELETE /expenses/{id}` · `GET /tasks` · `POST /tasks` · `PATCH /tasks/{id}` ·
 `POST /tasks/{id}/complete` · `DELETE /tasks/{id}` · `GET /chat?limit=...` ·
@@ -411,19 +474,21 @@ $env:PYTHONIOENCODING="utf-8"
 python -m pytest -q
 ```
 
-Last full run: **444 passed** (~100 s).
+Last full run: **474 passed** (~104 s).
 
 | File | Covers |
 | --- | --- |
-| `tests/test_parser.py` | Dates, amounts (₹, k / lakh, words), categories, levels, periods, recurrence |
-| `tests/test_grammar_tutor.py` | Heuristic grammar checker, corrections and explanations, tutor flow |
+| `tests/test_parser.py` | Dates, amounts (₹, k / lakh, words), categories, levels, periods, recurrence, delete-last/undo detection |
+| `tests/test_grammar_tutor.py` | Heuristic grammar checker, corrections and explanations, tutor flow, small talk, scope replies |
+| `tests/test_llm_cooldown.py` | LLM endpoint cooldown on 401/402/403/429 and SpeechService degraded flags |
 | `tests/test_expenses.py` | Expense service: categories, totals, period summaries, formatting |
 | `tests/test_tasks.py` | Task CRUD, recurrence, due reminder selection, labels |
 | `tests/test_english.py` | Curriculum, plans, grading, streak, SRS vocabulary, mistakes, progress |
-| `tests/test_scheduler_summary.py` | Reminder/lesson/summary ticks, idempotency, daily summary text |
-| `tests/test_brain.py` | Demo-mode routing: onboarding, menu, settings, lesson flow, expenses, tasks, grammar |
+| `tests/test_scheduler_summary.py` | Reminder/lesson/summary ticks, idempotency, daily summary text, mute/quiet |
+| `tests/test_supernova.py` | SuperFluency 7-step plan and grading, SRS ladder, gems/badges, speaking report, native languages, roleplay flows + dashboard parity |
+| `tests/test_brain.py` | Demo-mode routing: onboarding, menu, settings, lesson flow, expenses, tasks, grammar, roleplay escapes, mute, scope replies |
 | `tests/test_tanglish.py` | Thanglish → English normalisation + end-to-end Tanglish chat, expenses, reminders, lesson controls, settings, and untouched English paths |
-| `tests/test_api.py` | Dashboard API: profile, overview, expenses, tasks, progress, chat send/history/clear, voice upload + audio serving, `DASHBOARD_TOKEN` |
+| `tests/test_api.py` | Dashboard API: profile (incl. quiet), overview, expenses, tasks, progress, chat send/history/clear (chat never pushes to WhatsApp), voice upload + audio serving, `DASHBOARD_TOKEN` |
 | `tests/test_auth.py` | Password hashing, admin-only account creation/claim/isolation, per-account session cookies, login/logout/me endpoints, login throttling, cookie flags, token coexistence, WhatsApp-number updates |
 | `tests/test_webhook.py` | Webhook verification handshake, HMAC signatures, bad JSON, dedupe, text/voice/unsupported/interactive messages, stubbed live download + STT |
 
@@ -460,4 +525,9 @@ with `npm run build` from inside `frontend/`. The backend and tests don't depend
   lesson bank; nuanced conversation grading needs `LLM_API_KEY`.
 - Live WhatsApp/LLM/TTS paths are covered with stubbed clients in tests, not against real Meta
   or OpenAI endpoints in CI.
-- No git repository is initialised in this workspace yet.
+- When the LLM provider returns quota/auth errors (401/402/403/429), that endpoint is paused
+  with a backoff (honouring `Retry-After`) and the deterministic fallback engine answers; voice
+  notes during an STT pause get a clear "transcription temporarily unavailable — please type"
+  message instead of a misleading "couldn't make out the words".
+- Scheduled lesson drops and evening summaries can be paused per user with `mute`/`unmute`
+  (or **Settings → Daily messages** in the dashboard); ad-hoc reminders still fire.

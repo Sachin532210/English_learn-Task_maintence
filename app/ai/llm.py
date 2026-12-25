@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -16,6 +17,12 @@ import httpx
 from app.config import Settings
 
 log = logging.getLogger("saish.llm")
+
+# Status codes that mean "stop calling this endpoint for a while": the AI
+# provider is out of quota, the key is rejected, or the service is struggling.
+_COOLDOWN_DEFAULT: dict[int, float] = {401: 1800.0, 402: 900.0, 403: 1800.0, 429: 600.0}
+_COOLDOWN_MIN = 30.0
+_COOLDOWN_MAX = 21600.0  # 6 hours
 
 
 class LLMClient:
@@ -25,10 +32,43 @@ class LLMClient:
         self.api_key = settings.llm_api_key
         self.model = settings.llm_model
         self.timeout = settings.llm_timeout
+        # endpoint ("chat" | "stt" | "tts") -> monotonic deadline until which calls are skipped.
+        self._cooldown_until: dict[str, float] = {}
 
     @property
     def enabled(self) -> bool:
         return bool(self.settings.llm_enabled)
+
+    def _cooling(self, endpoint: str) -> bool:
+        return self._cooldown_until.get(endpoint, 0.0) > time.monotonic()
+
+    def _note_response(self, endpoint: str, resp: httpx.Response) -> None:
+        """Put an endpoint on cooldown after quota/auth/rate-limit responses."""
+        code = resp.status_code
+        if code not in _COOLDOWN_DEFAULT:
+            return
+        ttl = _COOLDOWN_DEFAULT[code]
+        retry_after = resp.headers.get("retry-after") or resp.headers.get("x-ratelimit-reset-requests")
+        try:
+            if retry_after:
+                ttl = float(retry_after)
+        except (TypeError, ValueError):
+            pass
+        ttl = min(max(ttl, _COOLDOWN_MIN), _COOLDOWN_MAX)
+        self._cooldown_until[endpoint] = time.monotonic() + ttl
+        log.warning("LLM %s endpoint returned HTTP %s; pausing it for %.0fs", endpoint, code, ttl)
+
+    @property
+    def chat_available(self) -> bool:
+        return self.enabled and not self._cooling("chat")
+
+    @property
+    def stt_available(self) -> bool:
+        return self.enabled and not self._cooling("stt")
+
+    @property
+    def tts_available(self) -> bool:
+        return self.enabled and bool(self.settings.tts_enabled) and not self._cooling("tts")
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}"}
@@ -43,7 +83,7 @@ class LLMClient:
         max_tokens: int = 600,
         json_mode: bool = False,
     ) -> str | None:
-        if not self.enabled:
+        if not self.chat_available:
             return None
         payload: dict[str, Any] = {
             "model": self.model,
@@ -60,6 +100,7 @@ class LLMClient:
                     headers=self._headers(),
                     json=payload,
                 )
+                self._note_response("chat", resp)
                 if resp.status_code == 400 and json_mode:
                     # Some OpenAI-compatible servers don't support response_format.
                     payload.pop("response_format", None)
@@ -68,6 +109,7 @@ class LLMClient:
                         headers=self._headers(),
                         json=payload,
                     )
+                    self._note_response("chat", resp)
                 resp.raise_for_status()
                 data = resp.json()
                 return data["choices"][0]["message"]["content"]
@@ -87,7 +129,8 @@ class LLMClient:
         if parsed is not None:
             return parsed
         # One retry without JSON mode in case the server ignored/refused the flag.
-        if content is None and self.enabled:
+        # Skipped while the endpoint is cooling down (e.g. after a 429 quota error).
+        if content is None and self.chat_available:
             content = await self._chat(messages, temperature=temperature, max_tokens=max_tokens, json_mode=False)
             return _extract_json(content)
         return None
@@ -101,7 +144,7 @@ class LLMClient:
     # ── Speech ────────────────────────────────────────────────────────
 
     async def transcribe(self, audio: bytes, filename: str, mime: str) -> str | None:
-        if not self.enabled:
+        if not self.stt_available:
             return None
         try:
             async with httpx.AsyncClient(timeout=max(self.timeout, 45.0)) as client:
@@ -111,6 +154,7 @@ class LLMClient:
                     files={"file": (filename, audio, mime or "audio/ogg")},
                     data={"model": self.settings.stt_model, "response_format": "json"},
                 )
+                self._note_response("stt", resp)
                 resp.raise_for_status()
                 data = resp.json()
                 text = (data.get("text") or "").strip()
@@ -120,7 +164,7 @@ class LLMClient:
             return None
 
     async def synthesize(self, text: str) -> bytes | None:
-        if not self.enabled or not self.settings.tts_enabled or not text.strip():
+        if not self.tts_available or not text.strip():
             return None
         try:
             async with httpx.AsyncClient(timeout=max(self.timeout, 45.0)) as client:
@@ -134,6 +178,7 @@ class LLMClient:
                         "response_format": "mp3",
                     },
                 )
+                self._note_response("tts", resp)
                 resp.raise_for_status()
                 if not resp.content:
                     return None

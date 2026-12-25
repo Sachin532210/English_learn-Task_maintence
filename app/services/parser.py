@@ -985,6 +985,27 @@ _DELETE_LAST_RE = re.compile(
     r"(expense|spending|transaction|task|reminder)\b",
     re.I,
 )
+# "Remove that 200 on food today" / "delete 200 rupees food" / "remove 200 on food"
+# → undo the matching-looking last expense. Bare numbers ("delete 1") stay task commands.
+_DELETE_NAMED_EXPENSE_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:delete|cancel|remove|undo)\s+(?:"
+    r"(?:that|this|the|my)\s+(?:(?:₹|rs\.?|inr)\s*)?\d[\d,]*(?:\.\d+)?\s*"
+    r"(?:k\b|rupees?|rs\.?|inr)?(?:\s*(?:on|for|of|towards|spent\s+on)?\s*[a-z][a-z&\s]{0,30}?)?"
+    r"(?:\s+(?:today|yesterday|this\s+(?:week|month)))?"
+    r"|(?:(?:₹|rs\.?|inr)\s*)?\d[\d,]*(?:\.\d+)?\s*(?:k\b|rupees?|rs\.?|inr)\b"
+    r"(?:\s+(?:(?:on|for|of|towards|spent\s+on)\s+)?[a-z][a-z&\s]{0,30}?)?"
+    r"(?:\s+(?:today|yesterday|this\s+(?:week|month)))?"
+    r"|(?:(?:₹|rs\.?|inr)\s*)?\d[\d,]*(?:\.\d+)?\s*(?:on|for|of|towards|spent\s+on)\s+"
+    r"[a-z][a-z&\s]{0,30}?(?:\s+(?:today|yesterday|this\s+(?:week|month)))?"
+    r")\s*[.!?]*$",
+    re.I,
+)
+# Bare "remove it" / "undo" → remove the last logged expense, or the last task if none.
+_DELETE_IT_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:(?:delete|remove|undo|cancel)\s+(?:it|that|this|that one|this one|the last one|last one)"
+    r"(?:\s+please)?|undo)[\s.!?]*$",
+    re.I,
+)
 
 
 @dataclass
@@ -1084,11 +1105,16 @@ def parse_delete_index(text: str) -> int | None:
 
 
 def parse_delete_last(text: str) -> str | None:
-    m = _DELETE_LAST_RE.search(normalize(text))
-    if not m:
-        return None
-    word = m.group(1).lower()
-    return "expense" if word in ("expense", "spending", "transaction") else "task"
+    s = normalize(text)
+    m = _DELETE_LAST_RE.search(s)
+    if m:
+        word = m.group(1).lower()
+        return "expense" if word in ("expense", "spending", "transaction") else "task"
+    if _DELETE_NAMED_EXPENSE_RE.match(s):
+        return "expense"
+    if _DELETE_IT_RE.match(s):
+        return "auto"
+    return None
 
 
 # ──────────────────────────────────────────────────────────────────────

@@ -157,6 +157,7 @@ def _user_profile(user: User, settings: Any = None) -> dict[str, Any]:
         "gems": user.gems or 0,
         "badges": [str(b) for b in (user.badges or [])],
         "voice_replies": bool(user.voice_replies),
+        "quiet": bool((user.context or {}).get("quiet")),
         "lesson_time": user.lesson_time,
         "lesson_time_label": format_hhmm(user.lesson_time),
         "summary_time": user.summary_time,
@@ -263,6 +264,7 @@ class ProfilePatch(BaseModel):
     level: str | None = None
     native_language: str | None = None
     voice_replies: bool | None = None
+    quiet: bool | None = None
     lesson_time: str | None = None
     summary_time: str | None = None
     timezone: str | None = None
@@ -328,6 +330,13 @@ async def patch_profile(
         user.native_language = lang
     if payload.voice_replies is not None:
         user.voice_replies = bool(payload.voice_replies)
+    if payload.quiet is not None:
+        ctx = dict(user.context or {})
+        if payload.quiet:
+            ctx["quiet"] = True
+        else:
+            ctx.pop("quiet", None)
+        user.context = ctx
     if payload.lesson_time is not None:
         hhmm = parse_time_setting(payload.lesson_time)
         if hhmm is None:
@@ -866,7 +875,8 @@ async def chat_send(
         result.voice = True
     latency_ms = int((time.perf_counter() - started) * 1000)
     delivered = await state.notifier.send_replies(
-        session, user, result.replies, intent=result.intent, voice=result.voice, latency_ms=latency_ms
+        session, user, result.replies, intent=result.intent, voice=result.voice, latency_ms=latency_ms,
+        deliver=False,
     )
     await session.commit()
     audio_url = _audio_url(delivered.get("audio_path"), request)
@@ -898,14 +908,22 @@ async def chat_voice(
     (settings.audio_dir / "in" / filename).write_bytes(data)
 
     if not state.speech.stt_available:
-        reply = (
-            "🎙️ I received your voice note, but voice transcription isn't switched on yet "
-            "(add an `LLM_API_KEY`). Try the mic button with your browser's speech recognition, or type your message."
-        )
+        if getattr(state.speech, "stt_degraded", False):
+            reply = (
+                "🎙️ Voice transcription is temporarily unavailable right now — please type your message, "
+                "or use the mic button with your browser's speech recognition."
+            )
+        else:
+            reply = (
+                "🎙️ I received your voice note, but voice transcription isn't switched on yet "
+                "(add an `LLM_API_KEY`). Try the mic button with your browser's speech recognition, or type your message."
+            )
         in_msg = await state.notifier.log_message(
             session, user.id, "in", "", kind="voice", media_path=f"in/{filename}", mime=mime
         )
-        delivered = await state.notifier.send_replies(session, user, [reply], intent="voice_error", voice=False)
+        delivered = await state.notifier.send_replies(
+            session, user, [reply], intent="voice_error", voice=False, deliver=False
+        )
         await session.commit()
         return {
             "transcript": None, "replies": [reply], "intent": "voice_error", "audio_url": None,
@@ -924,8 +942,16 @@ async def chat_voice(
         session, user.id, "in", transcript, kind="voice", media_path=f"in/{filename}", mime=mime
     )
     if not transcript:
-        reply = "🎙️ Sorry, I couldn't make out the words in that voice note. Could you try again a little closer to the mic?"
-        delivered = await state.notifier.send_replies(session, user, [reply], intent="voice_error", voice=False)
+        if getattr(state.speech, "stt_degraded", False):
+            reply = (
+                "🎙️ Voice transcription is temporarily unavailable right now — please type your message, "
+                "or use the mic button with your browser's speech recognition."
+            )
+        else:
+            reply = "🎙️ Sorry, I couldn't make out the words in that voice note. Could you try again a little closer to the mic?"
+        delivered = await state.notifier.send_replies(
+            session, user, [reply], intent="voice_error", voice=False, deliver=False
+        )
         await session.commit()
         return {
             "transcript": None, "replies": [reply], "intent": "voice_error", "audio_url": None,
@@ -936,7 +962,8 @@ async def chat_voice(
     result = await state.brain.handle_text(session, user, transcript, source="dashboard", is_voice=True)
     latency_ms = int((time.perf_counter() - started) * 1000)
     delivered = await state.notifier.send_replies(
-        session, user, result.replies, intent=result.intent, voice=True, latency_ms=latency_ms
+        session, user, result.replies, intent=result.intent, voice=True, latency_ms=latency_ms,
+        deliver=False,
     )
     await session.commit()
     return {

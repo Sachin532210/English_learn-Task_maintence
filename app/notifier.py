@@ -97,14 +97,17 @@ class Notifier:
         template: bool = False,
         latency_ms: int | None = None,
         wa_id_override: str | None = None,
+        deliver: bool = True,
     ) -> dict:
         """Persist `replies` as outbound messages and deliver them.
 
         Returns {"messages": [Message, ...], "audio_path": relative path or None}.
         In demo mode nothing is sent over the network; messages are only stored.
+        Pass ``deliver=False`` (e.g. for replies sent from the in-app dashboard)
+        to store the messages without pushing them to WhatsApp.
         """
         wa_to = wa_id_override or user.wa_id
-        live = self.whatsapp.enabled
+        live = deliver and self.whatsapp.enabled
         out_messages: list[Message] = []
         audio_rel: str | None = None
 

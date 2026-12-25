@@ -121,6 +121,11 @@ class Scheduler:
         key = f"lesson:{today.isoformat()}"
         if await self._already_logged(session, user_id, key):
             return
+        if (user.context or {}).get("quiet"):
+            # Daily messages muted: mark today's drop as handled so it doesn't arrive late on unmute.
+            session.add(ScheduledLog(user_id=user_id, job_key=key, created_at=now))
+            await session.commit()
+            return
         plan = await english_svc.ensure_daily_plan(session, user, today)
         if plan.status == "completed":
             session.add(ScheduledLog(user_id=user_id, job_key=key, created_at=now))
@@ -194,6 +199,10 @@ class Scheduler:
             return
         key = f"summary:{today.isoformat()}"
         if await self._already_logged(session, user_id, key):
+            return
+        if (user.context or {}).get("quiet"):
+            session.add(ScheduledLog(user_id=user_id, job_key=key, created_at=now))
+            await session.commit()
             return
         # Make sure a ready plan exists for today so the summary can name the topic even if none was built yet.
         await english_svc.ensure_daily_plan(session, user, today)

@@ -384,6 +384,77 @@ def _lookup_vocab(term: str) -> dict[str, str] | None:
     return _VOCAB_LOOKUP.get(first)
 
 
+_ACK_WORDS = {
+    "yes", "yeah", "yep", "ya", "yup", "ok", "okay", "k", "kk", "sure", "confirm", "confirmed",
+    "fine", "good", "great", "cool", "nice", "done", "got it", "noted", "alright", "all right",
+    "hmm", "hm", "oh", "ah", "right", "true", "correct", "absolutely", "definitely", "exactly",
+}
+_DECLINE_WORDS = {
+    "no", "nope", "nah", "not now", "later", "cancel", "never mind", "nevermind", "stop", "wait",
+}
+_BYE_WORDS = {"bye", "byebye", "goodbye", "good bye", "see you", "see ya", "cya", "good night", "goodnight", "ttyl"}
+# CRM / sales requests SAISH does not handle — answer plainly instead of calling them a "sentence".
+_LEADS_SCOPE_RE = re.compile(
+    r"\b(?:show|list|view|get|find|open|add|create|new|update|edit|delete|remove|assign|follow[\s-]?up|"
+    r"my|all|any|no|the)\b[^.!?\n]{0,30}\bleads?\b"
+    r"|\bleads?\b[^.!?\n]{0,30}\b(?:list|details?|deatils?|follow[\s-]?up|added|create|add|show|notes?|status)\b"
+    r"|^\s*(?:lead|leads|crm)\s*$",
+    re.I,
+)
+_IMPERATIVE_START_RE = re.compile(
+    r"^(?:please\s+)?(?:show|list|display|view|add|create|delete|remove|update|edit|change|open|close|set|"
+    r"send|get|find|search|follow[\s-]?up|assign|remind|start|stop|pause|wait|cancel|confirm|buy|order|book|"
+    r"pay|new)\b",
+    re.I,
+)
+_QUESTION_START_RE = re.compile(
+    r"^(?:what|what's|how|how's|why|when|where|who|who's|which|whose|can|could|would|will|do|does|did|"
+    r"is|are|am|should|shall|have|has)\b",
+    re.I,
+)
+# Auxiliaries and common verbs: enough to tell a learner sentence from a command/fragment.
+# (Bare pronouns are not enough — "Yes I more practice" isn't a sentence.)
+_SENTENCE_HINT_RE = re.compile(
+    r"\b(?:i'm|i've|i'll|i'd|we're|you're|he's|she's|it's|they're|there's|"
+    r"am|is|are|was|were|be|been|have|has|had|do|does|did|can|could|will|would|should|must|may|might|"
+    r"go|goes|went|like|likes|want|wants|need|needs|love|loves|eat|ate|drink|drank|work|works|play|plays|"
+    r"study|studies|learn|learns|live|lives|come|came|see|saw|get|got|make|made|take|took|give|gave|"
+    r"know|knew|think|thought|tell|told|say|said|speak|spoke|talk|talked|buy|bought|feel|felt|find|found|"
+    r"write|wrote|read|watch|watched|sleep|slept|wake|woke|walk|walked|run|ran|sit|sat|stand|stood|"
+    r"help|helped|use|used|try|tried|call|called|ask|asked|keep|kept|put|bring|brought|become|became|"
+    r"begin|began|finish|finished|complete|completed|start|started|open|opened|close|closed|send|sent|"
+    r"pay|paid|spend|spent|meet|met|happen|happened|look|looked|sound|sounds|remember|forget|forgot|"
+    r"understand|understood|agree|believe|hope|wish)\b",
+    re.I,
+)
+
+
+def _looks_like_practice_sentence(text: str) -> bool:
+    raw = (text or "").strip()
+    words = re.findall(r"[A-Za-z][A-Za-z']*", raw)
+    if len(words) < 3:
+        return False
+    # Three-word fragments only count when they have a clear personal subject
+    # ("I am fine", "I like tea") — not bare labels like "this is BNI".
+    if len(words) == 3 and not re.match(
+        r"^(?:i|i'm|we|we're|you|you're|he|he's|she|she's|they|they're|there|there's)\b", raw, re.I
+    ):
+        return False
+    if _IMPERATIVE_START_RE.match(raw):
+        return False
+    return bool(_SENTENCE_HINT_RE.search(raw))
+
+
+def _norm_short(text: str) -> str:
+    s = (text or "").replace("\u2019", "'").strip().strip(" .!,;:?")
+    return re.sub(r"\s+", " ", s).lower()
+
+
+_MENU_HINT = (
+    "Say *menu* to see everything I can do: English lessons, grammar checks, expenses, tasks and reminders."
+)
+
+
 def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermediate") -> dict[str, Any]:
     """Rule-based reply used when no LLM is configured. Returns {"reply", "corrections"}."""
     raw = (text or "").strip()
@@ -458,7 +529,10 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
     if is_tanglish(raw) and not corrections and not _CORRECT_TRIGGERS.search(raw):
         return _tanglish_demo_reply(raw)
 
-    if not has_english_content(raw):
+    low = _norm_short(raw)
+    letters = re.findall(r"[A-Za-z]+", raw)
+
+    if not letters:
         return {
             "reply": (
                 "Let's keep practising in English! Try telling me one sentence about your day — "
@@ -468,11 +542,144 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
             "corrections": [],
         }
 
-    if raw.rstrip().endswith("?"):
+    # Quick WhatsApp replies: acknowledgements, declines, sign-offs.
+    if low in _ACK_WORDS:
+        return {
+            "reply": (
+                "Got it! 👍 What would you like to do next? Say *start lesson* for today's English practice, "
+                "*menu* to see everything I can do, or send me an English sentence to check."
+            ),
+            "corrections": [],
+        }
+    if low in _DECLINE_WORDS:
+        return {
+            "reply": (
+                "Okay, no problem. Whenever you're ready, say *menu* to see how I can help with English, "
+                "expenses, tasks and reminders."
+            ),
+            "corrections": [],
+        }
+    if low in _BYE_WORDS:
+        return {
+            "reply": (
+                "Bye! 👋 Keep practising a little English every day. Say *hello* whenever you're ready for "
+                "another lesson or chat."
+            ),
+            "corrections": [],
+        }
+    if low in {"thanglish", "tanglish"} or re.search(
+        r"\b(?:thanglish|tanglish)\s+(?:la|pesu|theriyuma|teriyuma|puriyuma|thevai)\b"
+        r"|\b(?:pesuviya|pesalam|theriyuma|teriyuma|puriyuma)\b",
+        low,
+    ):
+        return {
+            "reply": (
+                "Yes — Thanglish is fine! Type in Thanglish whenever you like; I'll understand it and reply in English "
+                "so you keep practising.\nFor example: _enna panna mudiyum?_ (what can you do?)"
+            ),
+            "corrections": [],
+        }
+    if re.fullmatch(
+        r"(?:i\s+(?:don'?t|do not|dont|can'?t|cannot)\s+(?:understand|get it|know|follow)\b.*"
+        r"|i(?:'m| am)\s+(?:confused|lost|stuck)|i have no idea.*|i don'?t know anything.*|"
+        r"i don'?t know what to (?:say|do|reply|write)|what should i (?:say|reply|write|do).*)",
+        low,
+    ):
+        return {
+            "reply": (
+                "No worries — feeling stuck is part of learning. 😊\n"
+                "Tell me the word or sentence that's confusing you, or send the sentence you want to say in your "
+                "language and I'll help you build it in English step by step.\n"
+                "Say *start lesson* for guided practice, or *menu* to see everything I can do."
+            ),
+            "corrections": [],
+        }
+
+    # Identity small talk (works even when the AI key is unavailable).
+    if re.fullmatch(r"what(?:'s| is) my name|do you know my name|who am i", low):
+        if name:
+            return {
+                "reply": f"You're *{name}*! 😊 Ready to practise some English? Say *start lesson* or *menu*.",
+                "corrections": [],
+            }
+        return {
+            "reply": "I don't know your name yet — tell me _call me Asha_ and I'll remember it.",
+            "corrections": [],
+        }
+    if re.fullmatch(r"what(?:'s| is) your name|who are you|what are you", low):
+        return {
+            "reply": (
+                "I'm *SAISH* — your English tutor and everyday personal assistant on WhatsApp. "
+                "I help you practise English, track expenses and set tasks and reminders. " + _MENU_HINT
+            ),
+            "corrections": [],
+        }
+    if re.fullmatch(r"what(?:'s| is)?\s*(?:happening|happen|up|wrong)|what happened", low):
+        return {
+            "reply": (
+                "Nothing much — I'm right here and ready to help! 😊 Say *start lesson* for today's English practice, "
+                "*menu* to see everything I can do, or just tell me about your day in a sentence."
+            ),
+            "corrections": [],
+        }
+    if re.search(r"\bvoice\s*(?:notes?|msgs?|messages?|repl(?:y|ies))\b", low) and (
+        low.endswith("?") or _QUESTION_START_RE.match(low)
+    ):
+        return {
+            "reply": (
+                "Yes — you can send me voice notes anytime and I'll understand them and reply. "
+                "Say _voice on_ if you'd also like a spoken reply when text-to-speech is available. "
+                "If voice transcription is temporarily down, just type your message and I'll help as usual."
+            ),
+            "corrections": [],
+        }
+
+    # CRM-style requests are outside SAISH's scope — say so plainly.
+    if _LEADS_SCOPE_RE.search(raw):
+        return {
+            "reply": (
+                "I'm SAISH — your English tutor and personal assistant, so I can't manage sales leads or CRM contacts. "
+                "I can help you practise English, track expenses and set tasks/reminders.\n" + _MENU_HINT
+            ),
+            "corrections": [],
+        }
+
+    if not has_english_content(raw):
+        if len(letters) == 1:
+            word = letters[0].lower()
+            return {
+                "reply": (
+                    f"Tell me a bit more about “{raw.strip()}”! Use it in a full sentence and I'll check your grammar — "
+                    f"or ask _meaning of {word}_ to look it up."
+                ),
+                "corrections": [],
+            }
+        return {
+            "reply": (
+                "Let's keep practising in English! Try telling me one sentence about your day — "
+                "for example: _I went to the market in the evening._\n"
+                "You can also say *start lesson* for today's practice, or log an expense like _I spent ₹200 on food today_."
+            ),
+            "corrections": [],
+        }
+
+    if raw.rstrip().endswith("?") or _QUESTION_START_RE.match(raw.strip()):
         return {
             "reply": (
                 "Good question! I can explain that in detail when an AI key is connected. "
                 "In the meantime, try asking *meaning of <word>* for words from the lessons, or send me a sentence and I'll check your grammar."
+            ),
+            "corrections": [],
+        }
+
+    if not _looks_like_practice_sentence(raw):
+        return {
+            "reply": (
+                "I'm not sure how to help with that yet. I'm SAISH — your English tutor and personal assistant. I can help you:\n"
+                "• practise English — _start lesson_, _roleplay_, or send me a sentence to check\n"
+                "• track expenses — _I spent ₹200 on food today_\n"
+                "• set tasks & reminders — _remind me to call mom tomorrow at 7 pm_\n"
+                "Say *menu* to see everything."
             ),
             "corrections": [],
         }

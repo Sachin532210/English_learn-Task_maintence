@@ -612,6 +612,20 @@ async def test_run_due_before_anything_is_due_sends_nothing(db, user_factory, sc
     assert fake_notifier.sent == []
 
 
+async def test_quiet_user_gets_no_lesson_drop_or_summary(db, user_factory, scheduler, fake_notifier):
+    user = await user_factory(
+        name="Quiet", created_at=LONG_AGO, lesson_time="07:30", summary_time="21:00", context={"quiet": True}
+    )
+    await db.commit()
+
+    await scheduler.run_due(at_local_time(DAY, "21:05", TZ))
+    assert fake_notifier.sent == []
+
+    # Both jobs are marked handled so nothing arrives late if the user unmutes later that day.
+    rows = (await db.execute(select(ScheduledLog.job_key).where(ScheduledLog.user_id == user.id))).scalars().all()
+    assert sorted(rows) == ["lesson:2026-12-22", "summary:2026-12-22"]
+
+
 async def test_user_ids_only_returns_onboarded_users(db, user_factory, scheduler):
     done = await user_factory(wa_id="919000000101", name="Done")
     await user_factory(wa_id="919000000102", name="Waiting", onboarding_step="level")

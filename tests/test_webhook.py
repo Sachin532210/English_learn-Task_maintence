@@ -539,6 +539,23 @@ async def test_voice_note_live_mode_transcript_routes_and_sets_voice(db, setting
     assert (mistake.source, mistake.original, mistake.corrected) == ("voice", "She don't", "She doesn't")
 
 
+async def test_voice_note_detects_temporarily_unavailable_transcription(db, settings, session_factory):
+    wa = "919666666607"
+    wa_client = FakeWhatsApp(data=b"OggS-quota")
+    speech = FakeSpeech(stt=False)
+    speech.stt_degraded = True  # configured, but paused after a 429/quota error
+    app = _fake_app(settings, session_factory, wa_client, speech)
+
+    await wh._process_event(app, _voice_event(wa, "wamid.STT-6", name="Quota"))
+    user = await user_by_wa(db, wa)
+    msgs = await messages_for(db, user.id)
+    assert [(m.direction, m.kind, m.intent) for m in msgs] == [("in", "voice", None), ("out", "text", "voice_error")]
+    assert msgs[1].body == (
+        "🎙️ Voice transcription is temporarily unavailable right now — please type your "
+        "message and I'll help you as usual."
+    )
+
+
 async def test_voice_note_demo_stt_branch_says_transcription_is_off(db, settings, session_factory):
     wa = "919666666603"
     wa_client = FakeWhatsApp(data=b"OggS-demo")

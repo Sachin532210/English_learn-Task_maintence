@@ -165,6 +165,12 @@ _START_RE = re.compile(
     r"(?:my\s+|the\s+|today'?s\s+|a\s+|an\s+|new\s+|daily\s+|english\s+|quick\s+)*(?:lesson|practice|class|exercise|english|quiz|test|session)\b",
     re.I,
 )
+_LESSON_ASK_RE = re.compile(
+    r"^(?:today\s+)?(?:do\s+i\s+have|have\s+(?:i|we)\s+(?:got\s+)?|is\s+there|any|today\s+have)\s+"
+    r"(?:any\s+|a\s+|an\s+)?(?:english\s+)?(?:lesson|class|practice|test|quiz)"
+    r"(?:\s+and\s+(?:practice|lesson|class))?(?:\s+today)?$",
+    re.I,
+)
 _REVIEW_WORDS = {
     "review", "review mistakes", "mistake review", "mistakes review", "revise", "revise mistakes",
     "drill", "practice mistakes", "mistakes practice", "fix my mistakes", "review my mistakes",
@@ -231,6 +237,85 @@ _ROLEPLAY_CMD_RE = re.compile(
 _END_ROLEPLAY_RE = re.compile(
     r"^(?:end|stop|exit|quit|finish|cancel)\s+(?:the\s+|this\s+|my\s+)?role\s?-?play$"
     r"|^role\s?-?play\s+(?:end|stop|exit|quit|over)$",
+    re.I,
+)
+# Things that are never roleplay turns: questions about SAISH, admin commands,
+# Thanglish meta-chat and the like. They fall through to the normal router.
+_ROLEPLAY_ESCAPE_RE = re.compile(
+    r"^(?:please\s+)?(?:"
+    r"what(?:'s| is) my name|what(?:'s| is) your name|who are you|what are you|what can you do|"
+    r"what(?:'s| is)?\s*(?:happening|happen|wrong|up)|what happened|"
+    r"(?:will|can|could|do)\s+you\s+(?:communicate|talk|reply|send|speak|understand)[^.!?]*voice[^.!?]*|"
+    r"voice\s*(?:msg|msgs|message|messages|note|notes|repl(?:y|ies))[^.!?]*|"
+    r"thanglish|tanglish|thanglish\s+la\b.*|tanglish\s+la\b.*|"
+    r"(?:add|create|make|new|set)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:task|todo|to-do|reminder)\b.*|"
+    r"remind\s+me\b.*|"
+    r"(?:my|show|list|view|pending|today'?s?|all)\s+(?:tasks?|reminders?)\b.*|"
+    r"(?:show|list|view|see|check|open|get|find|add|create|new|update|edit|delete|remove|assign|"
+    r"follow[\s-]?up|my|all|any|no)\b[^.!?\n]{0,30}\bleads?\b.*|"
+    r"(?:delete|remove|complete|done|finish)\s+(?:task\s*)?#?\d+\b.*|"
+    r"(?:expenses?|spending)\b.*|"
+    r"(?:menu|help|commands|settings|my settings|profile)\b.*"
+    r")[\s.!?]*$",
+    re.I,
+)
+# A confused learner during roleplay or a lesson question should get a hint, not a wrong-answer mark.
+_CONFUSED_RE = re.compile(
+    r"^(?:i\s+(?:don'?t|do not|dont|can'?t|cannot)\s+(?:understand|get\s+it|know|follow|get\s+what)[^.!?]*"
+    r"|i(?:'m| am)\s+(?:confused|lost|stuck|not\s+able\s+to\s+understand)[^.!?]*"
+    r"|(?:i\s+)?(?:don'?t|do not)\s+(?:understand|know)\s+(?:anything|what\s+to\s+(?:say|do|reply)|this|it)"
+    r"|what\s+should\s+i\s+(?:say|reply|answer|write)[^.!?]*"
+    r"|(?:i\s+have\s+)?no\s+idea(?:\s+what\s+to\s+(?:say|reply))?)$",
+    re.I,
+)
+# Daily-message mute / unmute (daily lesson drops + evening summaries only).
+_QUIET_ON_RE = re.compile(
+    r"^(?:please\s+)?(?:mute(?:\s+(?:me|it|daily|messages|all))?|quiet\s+mode|"
+    r"(?:pause|stop|turn\s+off|disable|switch\s+off)\s+(?:the\s+)?(?:my\s+)?(?:daily\s+|scheduled\s+)?"
+    r"(?:messages?|lesson\s+(?:drops?|messages?)|daily\s+lessons?|summar(?:y|ies)|nudges?|notifications?))"
+    r"[\s.!?]*$",
+    re.I,
+)
+_QUIET_OFF_RE = re.compile(
+    r"^(?:please\s+)?(?:unmute(?:\s+(?:me|it|daily|messages|all))?|"
+    r"(?:resume|start|turn\s+on|enable|switch\s+on|restart)\s+(?:the\s+)?(?:my\s+)?(?:daily\s+|scheduled\s+)?"
+    r"(?:messages?|lesson\s+(?:drops?|messages?)|daily\s+lessons?|summar(?:y|ies)|nudges?|notifications?))"
+    r"[\s.!?]*$",
+    re.I,
+)
+# "Stop now I will practice in evening 8 pm" — a stop/pause word followed by anything.
+_PAUSE_PREFIX_RE = re.compile(r"^(?:ok(?:ay)?\s+|please\s+)?(?:stop|pause|quit|exit)\b", re.I)
+_EMPTY_PAUSE_RE = re.compile(
+    r"^(?:ok(?:ay)?\s+|please\s+)?(?:stop|pause|quit|exit)\s+"
+    r"(?:now|it|this|here|for\s+now|please|the\s+lesson|lesson|practice|studying|class|chat)(?:\s+(?:for\s+now|please|now))?$",
+    re.I,
+)
+# Explicit "add a task" with nothing after it → ask what the task is.
+_ADD_TASK_BARE_RE = re.compile(
+    r"^(?:please\s+)?(?:add|create|make|new|set)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:task|todo|to-do|reminder)"
+    r"(?:\s+please)?[\s.!?]*$",
+    re.I,
+)
+# CRM / sales-lead requests are outside SAISH's scope.
+_LEADS_REQ_RE = re.compile(
+    r"\b(?:show|list|view|get|find|open|see|check|add|create|new|update|edit|delete|remove|assign|"
+    r"follow[\s-]?up|my|all|any|no|the)\b[^.!?\n]{0,30}\bleads?\b"
+    r"|\bleads?\b[^.!?\n]{0,30}\b(?:list|details?|deatils?|follow[\s-]?up|added|create|add|show|notes?|status)\b"
+    r"|^(?:help[\s,]+)?(?:show\s+)?(?:my\s+)?(?:lead|leads|crm)\s*$",
+    re.I,
+)
+_LEADS_SCOPE_TEXT = (
+    "I'm SAISH — your English tutor and personal assistant, so I can't manage sales leads or CRM contacts. "
+    "I can help you practise English, track expenses and set tasks or reminders.\n"
+    "Say *menu* to see everything I can do."
+)
+# Questions about SAISH / the user that should never be graded as a lesson answer or roleplay turn.
+_META_QUESTION_RE = re.compile(
+    r"^(?:what(?:'s| is) my name|what(?:'s| is) your name|who are you|what are you|what can you do|"
+    r"what(?:'s| is)?\s*(?:happening|happen|wrong|up)|what happened|"
+    r"(?:will|can|could|do)\s+you\s+(?:communicate|talk|reply|send|speak|understand)[^.!?]*voice[^.!?]*|"
+    r"voice\s*(?:msg|msgs|message|messages|note|notes|repl(?:y|ies))|"
+    r"thanglish|tanglish)\b",
     re.I,
 )
 
@@ -557,23 +642,26 @@ class Brain:
             "• _remind me to call mom tomorrow at 7 pm_\n"
             "• _my tasks_ · _done 1_ · _delete 1_\n\n"
             "*Settings*\n"
-            "• _level beginner_ · _voice on_ · _call me Asha_ · _settings_\n\n"
+            "• _level beginner_ · _voice on_ · _call me Asha_ · _settings_\n"
+            "• _mute_ / _unmute_ — pause or resume the scheduled daily messages\n\n"
             "You can send a voice note for anything. What would you like to do?"
         )
 
     def _settings_text(self, user: User) -> str:
         voice = "On 🔊" if user.voice_replies else "Off"
+        daily = "Paused 🔕" if (user.context or {}).get("quiet") else "On"
         return (
             "⚙️ *Your settings*\n"
             f"• Name: {user.display_name if user.name else '_not set_'}\n"
             f"• Level: {LEVEL_LABELS.get(user.level, user.level)}\n"
             f"• Native language: {native_ai.label_for(user.native_language)}\n"
             f"• Voice replies: {voice}\n"
+            f"• Daily messages: {daily}\n"
             f"• Daily lesson: {format_hhmm(user.lesson_time)}\n"
             f"• Daily summary: {format_hhmm(user.summary_time)}\n"
             f"• Timezone: {user.timezone}\n\n"
             "Change them anytime: _call me Asha_, _level intermediate_, _native language tamil_, _voice on_, "
-            "_lesson time 6:30 am_, _summary time 9 pm_."
+            "_lesson time 6:30 am_, _summary time 9 pm_, _mute_ / _unmute_ daily messages."
         )
 
     # ── Settings commands ──────────────────────────────────────────────
@@ -582,6 +670,33 @@ class Brain:
         user, low = t.user, t.low
         s = low.strip(" .!?")
         ctx = dict(user.context or {})
+
+        # Daily messages: mute / unmute (pauses lesson drops + evening summaries only).
+        if _QUIET_ON_RE.match(s) and not _QUIET_OFF_RE.match(s):
+            if ctx.get("quiet"):
+                return BrainResult(
+                    ["🔕 Daily messages are already paused. Say _unmute_ whenever you want the daily lesson drop and evening summary back."],
+                    "settings", t.voice,
+                )
+            ctx["quiet"] = True
+            user.context = ctx
+            return BrainResult(
+                ["🔕 *Daily messages paused.* I won't send the scheduled lesson drop or evening summary until you say _unmute_ — "
+                 "you can still message me anytime (say *start lesson* or *menu*)."],
+                "settings", t.voice,
+            )
+        if _QUIET_OFF_RE.match(s):
+            if not ctx.get("quiet"):
+                return BrainResult(
+                    ["🔔 Daily messages are already on — say _mute_ to pause the scheduled lesson drop and evening summary."],
+                    "settings", t.voice,
+                )
+            ctx.pop("quiet", None)
+            user.context = ctx
+            return BrainResult(
+                ["🔔 *Daily messages are back on.* I'll send your lesson drop and evening summary at the usual times again."],
+                "settings", t.voice,
+            )
 
         # Voice replies on/off
         if _VOICE_OFF_RE.search(low) or s in {"voice off", "voice replies off", "voice notes off", "text only", "stop voice"}:
@@ -751,19 +866,69 @@ class Brain:
             replies = [res.reply] + ([res.next_message] if res.next_item is not None and res.next_message else [])
             return BrainResult(replies, "skip", t.voice)
 
-        # Pause / stop
-        if s in _PAUSE_WORDS:
+        # "I don't understand anything" / "I'm stuck" during a lesson or roleplay → hint, never a wrong answer.
+        if _CONFUSED_RE.match(s):
+            if has_question:
+                item = await english_svc.get_item(session, active.awaiting_item_id)
+                if item is not None:
+                    return BrainResult(
+                        [english_svc.format_hint(item), "", "_Take your time — or say *skip* to move on. Reply with your answer when you're ready._"],
+                        "hint", t.voice,
+                    )
+            if roleplay_svc.current_state(user) is not None:
+                return BrainResult([roleplay_svc.hint(user)], "hint", t.voice)
+            # Nothing to hint at → let the tutor answer.
+
+        # "Do I have any lesson/practice today?"
+        if _LESSON_ASK_RE.match(s):
+            plan_q = await english_svc.get_plan_for_day(session, user.id, t.today, "daily")
+            if plan_q is not None and plan_q.status == "completed":
+                return BrainResult(
+                    [
+                        f"🎉 You've already finished today's English lesson — *{int(round(plan_q.score or 0))}%* on “{plan_q.topic}”.\n"
+                        "Say *review* to drill your mistakes, or *roleplay* for real-life speaking practice."
+                    ],
+                    "lesson_info", t.voice,
+                )
+            if active is not None and active.status == "active":
+                return BrainResult(
+                    ["▶️ Yes — today's English lesson is in progress. Reply to the question waiting above, or say *continue* to pick it up."],
+                    "lesson_info", t.voice,
+                )
+            topic = plan_q.topic if plan_q is not None else english_svc.next_topic(user.level, user.lessons_completed or 0)
+            return BrainResult(
+                [
+                    f"📖 Yes! Today's English lesson is ready: *{topic}*.\n"
+                    "Say *start lesson* to begin (about 5 minutes), or *roleplay* for real-life conversation practice."
+                ],
+                "lesson_info", t.voice,
+            )
+
+        # Pause / stop (also catches "stop now I will practice in evening 8 pm")
+        is_pause = (
+            s in _PAUSE_WORDS
+            or bool(_EMPTY_PAUSE_RE.match(s))
+            or (bool(_PAUSE_PREFIX_RE.match(s)) and len(s) <= 90)
+        ) and not _END_ROLEPLAY_RE.match(s)
+        if is_pause:
             if active is not None and active.status == "active":
                 items = await english_svc.get_plan_items(session, active.id)
                 done_n = sum(1 for it in items if it.status in ("done", "skipped"))
                 active.status = "ready"
                 active.awaiting_item_id = None
                 await session.flush()
-                return BrainResult(
-                    [f"⏸️ Lesson paused — {done_n}/{len(items)} done. Say *start lesson* whenever you're ready to pick it up."],
-                    "pause", t.voice,
+                pause_text = f"⏸️ Lesson paused — {done_n}/{len(items)} done. Say *start lesson* whenever you're ready to pick it up."
+                # If they mentioned when they'll practise ("...in evening 8 pm"), move the daily drop there.
+                tm = re.search(r"\b(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", t.text, re.I) or re.search(
+                    r"\b(?:at|by)\s+(\d{1,2}(?::\d{2})?)\b", t.text, re.I
                 )
-            if s in _PAUSE_WORDS:
+                if tm:
+                    hhmm = _parse_time_setting(tm.group(1))
+                    if hhmm is not None:
+                        user.lesson_time = hhmm
+                        pause_text += f"\n⏰ I'll also send your daily lesson at *{format_hhmm(hhmm)}* from now on."
+                return BrainResult([pause_text], "pause", t.voice)
+            if s in _PAUSE_WORDS or _EMPTY_PAUSE_RE.match(s) or re.search(r"\b(?:lesson|practice|class|chat|studying)\b", s):
                 return BrainResult(
                     ["There's nothing to pause right now. Say *start lesson* to begin today's practice, or *menu* to see everything I can do."],
                     "pause", t.voice,
@@ -877,16 +1042,32 @@ class Brain:
                 )
             return BrainResult([await roleplay_svc.end(t.session, t.user, t.today)], "roleplay", t.voice)
 
+        # "roleplay" while one is already open should not restart a random scenario.
         m = _ROLEPLAY_CMD_RE.match(low)
         if m:
             query = (m.group(1) or "").strip(" .!?")
             if query in ("list", "scenarios", "options", "all", "help"):
                 return BrainResult([roleplay_svc.list_scenarios_text()], "roleplay", t.voice)
+            if active is not None and not query:
+                ov = roleplay_svc.overview(t.user)
+                return BrainResult(
+                    [
+                        f"🎭 You're already in a roleplay — *{ov.get('icon', '🎭')} {ov.get('title', 'Roleplay')}*, "
+                        f"turn {ov.get('turn', 1)}/{ov.get('total_turns', 1)}.\n"
+                        "Keep replying in character (an English sentence per turn).\n"
+                        "Say *end roleplay* to stop, or *switch roleplay doctor* (or any scenario name) to try a different one."
+                    ],
+                    "roleplay", t.voice,
+                )
             text = await roleplay_svc.start(t.session, t.user, t.today, query=query or None)
             return BrainResult([text], "roleplay", t.voice)
 
         if active is not None:
             raw = (t.orig_text or t.text).strip()
+            # Questions about SAISH, admin commands and other non-roleplay messages
+            # escape to the normal router instead of being graded as a roleplay turn.
+            if _ROLEPLAY_ESCAPE_RE.match(low) or _ROLEPLAY_ESCAPE_RE.match(normalize(raw).lower().strip(" .!?")):
+                return None
             if is_tanglish(raw):
                 # Thanglish is understood (matched via its English gloss) but never graded as an English answer.
                 reply = await roleplay_svc.handle_turn(
@@ -925,6 +1106,20 @@ class Brain:
                 session, user.id, title=tp.title, due_at=tp.dt, remind_at=tp.dt, recurrence=tp.recurrence
             )
             return BrainResult([task_svc.format_task_saved(task, t.tz, t.now)], "create_task", t.voice)
+        if _ADD_TASK_BARE_RE.match(s):
+            return BrainResult(
+                [
+                    "Sure — what's the task? Tell me in one line, for example:\n"
+                    "• _add task pay electricity bill by Friday_\n"
+                    "• _remind me to call mom tomorrow at 7 pm_"
+                ],
+                "create_task", t.voice,
+            )
+
+        # CRM / sales-lead requests are outside SAISH's scope (after task parsing so
+        # "add task follow up leads" still becomes a task).
+        if _LEADS_REQ_RE.search(t.text):
+            return BrainResult([_LEADS_SCOPE_TEXT], "out_of_scope", t.voice)
 
         # Delete last (expense / task) — before add so "delete last expense" is never parsed as an add
         what = parse_delete_last(t.text)
@@ -1017,17 +1212,20 @@ class Brain:
         )
 
     async def _cmd_delete_last(self, t: Turn, kind: str) -> BrainResult:
-        if kind == "expense":
+        if kind in ("expense", "auto"):
             exp = await expense_svc.delete_last_expense(t.session, t.user.id)
-            if exp is None:
+            if exp is not None:
+                note = f" · {exp.note}" if exp.note and exp.note.lower() != exp.category.lower() else ""
+                return BrainResult(
+                    [f"🗑️ Removed the last expense: *{format_money(exp.amount_paise, t.sym)}* · {exp.category}{note} ({format_date_relative(exp.spent_on, t.today)})."],
+                    "delete_last_expense", t.voice,
+                )
+            if kind == "expense":
                 return BrainResult(["You haven't logged any expenses yet — there's nothing to remove."], "delete_last_expense", t.voice)
-            note = f" · {exp.note}" if exp.note and exp.note.lower() != exp.category.lower() else ""
-            return BrainResult(
-                [f"🗑️ Removed the last expense: *{format_money(exp.amount_paise, t.sym)}* · {exp.category}{note} ({format_date_relative(exp.spent_on, t.today)})."],
-                "delete_last_expense", t.voice,
-            )
         task = await task_svc.last_pending_task(t.session, t.user.id)
         if task is None:
+            if kind == "auto":
+                return BrainResult(["There's nothing to remove — you have no logged expenses and no pending tasks."], "delete_task", t.voice)
             return BrainResult(["You have no pending tasks to delete. 🎉"], "delete_task", t.voice)
         title = task.title
         await t.session.delete(task)
@@ -1099,6 +1297,11 @@ class Brain:
         # Thanglish is fine for commands and chat, but it isn't an English answer —
         # hand it to the tutor instead of grading it as a wrong sentence.
         if is_tanglish(raw):
+            res = await self._tutor(t)
+            res.intent = "tutor"
+            return await self._with_waiting_note(t, res)
+        # Questions about SAISH itself / the user are never graded as lesson answers.
+        if _META_QUESTION_RE.match(raw_low) and not english_svc.answer_matches(item, raw):
             res = await self._tutor(t)
             res.intent = "tutor"
             return await self._with_waiting_note(t, res)

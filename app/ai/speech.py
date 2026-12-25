@@ -21,11 +21,24 @@ class SpeechService:
 
     @property
     def stt_available(self) -> bool:
-        return self.llm.enabled
+        """STT is configured and not paused after a provider error."""
+        return bool(self.llm.enabled and getattr(self.llm, "stt_available", True))
+
+    @property
+    def stt_configured(self) -> bool:
+        """An AI key is configured, whether or not STT is currently paused."""
+        return bool(self.llm.enabled)
+
+    @property
+    def stt_degraded(self) -> bool:
+        """STT is configured but temporarily paused (quota / auth / rate limit)."""
+        return self.stt_configured and not self.stt_available
 
     @property
     def tts_available(self) -> bool:
-        return self.llm.enabled and self.settings.tts_enabled
+        return bool(
+            self.llm.enabled and self.settings.tts_enabled and getattr(self.llm, "tts_available", True)
+        )
 
     async def transcribe(self, audio: bytes, filename: str = "voice.ogg", mime: str = "audio/ogg") -> str | None:
         if not self.stt_available:

@@ -146,11 +146,18 @@ async def _process_event(app, ev: InboundEvent) -> None:
                 if transcript:
                     result = await state.brain.handle_text(session, user, transcript, is_voice=True)
                 elif not state.speech.stt_available:
-                    result = BrainResult(
-                        ["🎙️ Got your voice note! Voice transcription isn't switched on yet (add an `LLM_API_KEY`), "
-                         "so please type your message for now."],
-                        "voice_error", False,
-                    )
+                    if getattr(state.speech, "stt_degraded", False):
+                        result = BrainResult(
+                            ["🎙️ Voice transcription is temporarily unavailable right now — please type your "
+                             "message and I'll help you as usual."],
+                            "voice_error", False,
+                        )
+                    else:
+                        result = BrainResult(
+                            ["🎙️ Got your voice note! Voice transcription isn't switched on yet (add an `LLM_API_KEY`), "
+                             "so please type your message for now."],
+                            "voice_error", False,
+                        )
                 else:
                     result = BrainResult(
                         ["🎙️ Sorry, I couldn't make out the words in that voice note. Could you try once more a little "

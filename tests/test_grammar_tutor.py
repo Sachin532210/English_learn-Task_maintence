@@ -197,6 +197,30 @@ def test_demo_tutor_praises_clean_sentence():
     assert out["corrections"] == []
 
 
+def test_demo_tutor_handles_acknowledgements_and_signoffs():
+    assert "got it" in T.demo_tutor_reply("ok")["reply"].lower()
+    assert "got it" in T.demo_tutor_reply("Confirm")["reply"].lower()
+    assert "got it" in T.demo_tutor_reply("yes")["reply"].lower()
+    assert T.demo_tutor_reply("Bye")["reply"].startswith("Bye! 👋")
+    assert "thanglish" in T.demo_tutor_reply("Thanglish")["reply"].lower()
+
+
+def test_demo_tutor_does_not_praise_commands_or_fragments():
+    for text in ("Show the notes", "New word", "change name kumar", "Remove it", "this is BNI", "Yes I more practice"):
+        reply = T.demo_tutor_reply(text)["reply"]
+        assert "clear and correct" not in reply.lower(), text
+        assert "saish" in reply.lower(), text
+
+
+def test_demo_tutor_explains_crm_scope_and_identity():
+    for text in ("Show leads", "help, Show my leads", "let me know follow up leads", "I want to add a lead"):
+        assert "can't manage sales leads" in T.demo_tutor_reply(text)["reply"], text
+    assert "You're *Sachin*" in T.demo_tutor_reply("What's my name", name="Sachin")["reply"]
+    assert "SAISH" in T.demo_tutor_reply("What is your name")["reply"]
+    assert "voice notes" in T.demo_tutor_reply("Will you communicate with voice msg")["reply"]
+    assert "ready to help" in T.demo_tutor_reply("What's happen?")["reply"]
+
+
 # ── Curriculum ─────────────────────────────────────────────────────────
 
 

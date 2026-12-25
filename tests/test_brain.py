@@ -248,7 +248,9 @@ async def test_expense_missing_amount_asks_then_logs_or_cancels(db, brain, user_
 async def test_tasks_add_list_complete_and_delete(db, brain, user_factory):
     user = await user_factory(name="Aarav")
     today = local_today(TZ)
-    friday = today + timedelta(days=(4 - today.weekday()) % 7 or 7)
+    friday = today + timedelta(days=(4 - today.weekday()) % 7)
+    if friday == today and local_now(TZ).hour >= 20:
+        friday += timedelta(days=7)  # "Friday 8 pm" already passed today → next week
 
     res = await say(db, brain, user, "remind me to call mom tomorrow at 7 pm")
     assert res.intent == "create_task"
@@ -275,19 +277,23 @@ async def test_tasks_add_list_complete_and_delete(db, brain, user_factory):
     assert res.intent == "list_tasks"
     lines = res.replies[0].splitlines()
     assert lines[0] == "📋 *Your tasks* · 2 pending"
-    assert "*1.* Call mom" in lines and "*2.* Pay electricity bill" in lines
-    assert lines.index("*1.* Call mom") < lines.index("*2.* Pay electricity bill")
+    # On a Friday before 8 pm the bill is due today, so it sorts ahead of tomorrow's call.
+    bill_first = friday == today
+    first_title, second_title = ("Pay electricity bill", "Call mom") if bill_first else ("Call mom", "Pay electricity bill")
+    assert f"*1.* {first_title}" in lines and f"*2.* {second_title}" in lines
+    assert lines.index(f"*1.* {first_title}") < lines.index(f"*2.* {second_title}")
     assert res.replies[0].endswith("Reply *done 1* to complete a task or *delete 1* to remove it.")
 
     res = await say(db, brain, user, "done 1")
     assert res.intent == "complete_task"
-    assert res.replies[0] == "✅ *Done!* “Call mom” checked off.\n\n1 completed today · 1 still pending."
-    await db.refresh(tasks[0])
-    assert tasks[0].status == "done" and tasks[0].completed_at is not None
+    assert res.replies[0] == f"✅ *Done!* “{first_title}” checked off.\n\n1 completed today · 1 still pending."
+    first_task = tasks[1] if bill_first else tasks[0]
+    await db.refresh(first_task)
+    assert first_task.status == "done" and first_task.completed_at is not None
 
     res = await say(db, brain, user, "mark task 1 as done")
     assert res.intent == "complete_task"
-    assert res.replies[0] == "✅ *Done!* “Pay electricity bill” checked off.\n\n2 completed today · no pending tasks left. 🎉"
+    assert res.replies[0] == f"✅ *Done!* “{second_title}” checked off.\n\n2 completed today · no pending tasks left. 🎉"
 
     res = await say(db, brain, user, "my tasks")
     assert res.replies[0] == (
@@ -607,11 +613,12 @@ async def test_progress_summary_and_settings_commands(db, brain, user_factory):
         "• Level: Intermediate (B1–B2)\n"
         "• Native language: English\n"
         "• Voice replies: Off\n"
+        "• Daily messages: On\n"
         "• Daily lesson: 7:45 pm\n"
         "• Daily summary: 9:30 pm\n"
         "• Timezone: Asia/Kolkata\n\n"
         "Change them anytime: _call me Asha_, _level intermediate_, _native language tamil_, _voice on_, "
-        "_lesson time 6:30 am_, _summary time 9 pm_."
+        "_lesson time 6:30 am_, _summary time 9 pm_, _mute_ / _unmute_ daily messages."
     )
 
     # Native language for explanations / translation practice
@@ -903,3 +910,155 @@ async def test_wrong_choice_is_graded_with_explanation(db, brain, user_factory):
     assert res.replies[1].startswith("✍️ *English practice · 6/7 · Write a sentence*")
     await db.refresh(vocab_item)
     assert vocab_item.status == "done" and vocab_item.is_correct is False and vocab_item.attempts == 2
+
+
+# ── "Miss-communication" fixes: small talk, scope, deletes, roleplay escapes ──
+
+
+async def test_short_replies_and_crm_requests_get_honest_answers(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+
+    res = await say(db, brain, user, "Confirm")
+    assert res.intent == "tutor"
+    assert "got it" in res.replies[0].lower()
+
+    res = await say(db, brain, user, "Show leads")
+    assert res.intent == "out_of_scope"
+    assert "can't manage sales leads" in res.replies[0]
+    assert "clear and correct" not in res.replies[0].lower()
+
+    res = await say(db, brain, user, "help, Show my leads")
+    assert res.intent == "out_of_scope"
+    assert "can't manage sales leads" in res.replies[0]
+
+    res = await say(db, brain, user, "Add a task")
+    assert res.intent == "create_task"
+    assert "what's the task" in res.replies[0].lower()
+
+    res = await say(db, brain, user, "What's my name")
+    assert res.intent == "tutor"
+    assert "You're *Sachin*" in res.replies[0]
+
+    res = await say(db, brain, user, "Will you communicate with voice msg")
+    assert "voice notes" in res.replies[0]
+
+    res = await say(db, brain, user, "Today have any lesson and practice")
+    assert res.intent == "lesson_info"
+    assert "*start lesson*" in res.replies[0]
+
+
+async def test_remove_that_200_on_food_today_deletes_last_expense(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+
+    res = await say(db, brain, user, "I spent ₹200 on food today")
+    assert res.intent == "log_expense"
+
+    res = await say(db, brain, user, "Remove that 200 on food today")
+    assert res.intent == "delete_last_expense"
+    assert res.replies[0].startswith("🗑️ Removed the last expense: *₹200* · Food")
+    count = (await db.execute(select(func.count(Expense.id)).where(Expense.user_id == user.id))).scalar()
+    assert count == 0
+
+    # Bare "remove it" removes the last task when there is no expense to undo.
+    await say(db, brain, user, "remind me to call mom tomorrow at 7 pm")
+    res = await say(db, brain, user, "Remove it")
+    assert res.intent == "delete_task"
+    assert res.replies[0] == "🗑️ Deleted task: *Call mom*."
+
+    res = await say(db, brain, user, "remove it")
+    assert "nothing to remove" in res.replies[0].lower()
+
+
+async def test_pause_with_practice_time_reschedules_lesson(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    res = await say(db, brain, user, "start lesson")
+    assert res.intent == "start_lesson"
+
+    res = await say(db, brain, user, "Stop now I will practice in evening 8 pm")
+    assert res.intent == "pause"
+    assert res.replies[0].startswith("⏸️ Lesson paused — 0/7 done.")
+    assert "8:00 pm" in res.replies[0]
+    assert user.lesson_time == "20:00"
+
+
+async def test_mute_and_unmute_daily_messages(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+
+    res = await say(db, brain, user, "mute")
+    assert res.intent == "settings"
+    assert "Daily messages paused" in res.replies[0]
+    assert user.context.get("quiet") is True
+
+    res = await say(db, brain, user, "mute")
+    assert "already paused" in res.replies[0]
+
+    res = await say(db, brain, user, "settings")
+    assert "• Daily messages: Paused 🔕" in res.replies[0]
+
+    res = await say(db, brain, user, "unmute")
+    assert "back on" in res.replies[0]
+    assert not user.context.get("quiet")
+
+    res = await say(db, brain, user, "unmute")
+    assert "already on" in res.replies[0]
+
+
+async def test_roleplay_does_not_hijack_meta_questions_or_commands(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    res = await say(db, brain, user, "roleplay cafe")
+    assert res.replies[0].startswith("🎭 *Roleplay: ☕ Ordering at a café*")
+
+    # Typing "roleplay" again keeps the current scenario instead of restarting a random one.
+    res = await say(db, brain, user, "roleplay")
+    assert res.intent == "roleplay"
+    assert "already in a roleplay" in res.replies[0]
+    assert "Ordering at a café" in res.replies[0]
+    assert user.context["roleplay"]["id"] == "cafe" and user.context["roleplay"]["turn"] == 0
+
+    # Identity / voice / Tanglish meta questions are answered by SAISH, not graded as roleplay turns.
+    res = await say(db, brain, user, "What's my name")
+    assert res.intent == "tutor"
+    assert "You're *Sachin*" in res.replies[0]
+    assert user.context["roleplay"]["turn"] == 0
+
+    res = await say(db, brain, user, "Thanglish la pesuviya")
+    assert res.intent == "tutor"
+    assert "Thanglish is fine" in res.replies[0]
+
+    res = await say(db, brain, user, "Add a task")
+    assert res.intent == "create_task"
+    assert "what's the task" in res.replies[0].lower()
+
+    # "I don't understand anything" gets a hint instead of a wrong-answer roleplay nudge.
+    res = await say(db, brain, user, "I don't understand anything")
+    assert res.intent == "hint"
+    assert res.replies[0].startswith("💡 *Hint:*")
+    assert user.context["roleplay"]["turn"] == 0
+
+    # Real roleplay replies still work and are graded as before.
+    res = await say(db, brain, user, "I would like a cappuccino, please.")
+    assert res.intent == "roleplay"
+    assert user.context["roleplay"]["turn"] == 1
+
+
+async def test_meta_question_during_lesson_is_not_graded(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    await say(db, brain, user, "start lesson")
+    plan = await en.get_active_plan(db, user.id)
+    item_id = plan.awaiting_item_id
+
+    res = await say(db, brain, user, "Help, Show my leads")
+    assert res.intent == "out_of_scope"
+    assert res.replies[-1] == WAITING_NOTE
+    assert plan.awaiting_item_id == item_id
+
+    res = await say(db, brain, user, "What's my name")
+    assert res.intent == "tutor"
+    assert "Sachin" in res.replies[0]
+    assert res.replies[-1] == WAITING_NOTE
+    assert plan.awaiting_item_id == item_id
+
+    res = await say(db, brain, user, "I don't understand anything")
+    assert res.intent == "hint"
+    assert res.replies[0] == en.format_hint(await en.get_item(db, item_id))
+    assert plan.awaiting_item_id == item_id

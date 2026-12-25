@@ -916,3 +916,47 @@ async def test_dashboard_token_protection(settings):
             history = (await c.get(f"/api/chat?token={TOKEN}")).json()["messages"]
             voice_msg = next(m for m in history if m["kind"] == "voice" and m["direction"] == "in")
             assert voice_msg["media_url"] == media_url
+
+
+async def test_dashboard_chat_never_pushes_to_whatsapp(app, client):
+    """Replies typed in the in-app dashboard must stay in the dashboard."""
+
+    class RecordingWhatsApp:
+        enabled = True
+
+        def __init__(self):
+            self.sent = []
+
+        async def send_text(self, to, body):
+            self.sent.append(("text", to, body))
+            return "wamid.test"
+
+        async def send_template(self, to, body):
+            self.sent.append(("template", to, body))
+            return "wamid.test"
+
+        async def send_audio(self, to, audio, mime="audio/ogg"):
+            self.sent.append(("audio", to, len(audio)))
+            return "wamid.test"
+
+    wa = RecordingWhatsApp()
+    notifier = app.state.notifier
+    original = notifier.whatsapp
+    notifier.whatsapp = wa
+    try:
+        r = await client.post("/api/chat/send", json={"text": "hello"})
+        assert r.status_code == 200 and r.json()["replies"]
+        r = await client.post("/api/chat/send", json={"text": "What's my name?"})
+        assert r.status_code == 200
+    finally:
+        notifier.whatsapp = original
+    assert wa.sent == []
+
+
+async def test_profile_quiet_toggle(client):
+    assert (await client.get("/api/state")).json()["profile"]["quiet"] is False
+    r = await client.patch("/api/profile", json={"quiet": True})
+    assert r.status_code == 200 and r.json()["profile"]["quiet"] is True
+    assert (await client.get("/api/state")).json()["profile"]["quiet"] is True
+    r = await client.patch("/api/profile", json={"quiet": False})
+    assert r.status_code == 200 and r.json()["profile"]["quiet"] is False
