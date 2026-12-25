@@ -426,9 +426,9 @@ async def test_tutor_corrects_grammar_and_saves_mistakes(db, brain, user_factory
     await db.refresh(m)
     assert m.times_seen == 2
 
-    # A voice note is logged with source "voice".
+    # A voice note is logged with source "voice"; replies stay text by default.
     res = await say(db, brain, user, "She don't like tea.", is_voice=True)
-    assert res.voice is True
+    assert res.voice is False
     await db.refresh(m)
     assert (m.times_seen, m.source) == (3, "voice")
 
@@ -621,7 +621,8 @@ async def test_progress_summary_and_settings_commands(db, brain, user_factory):
         "• Daily summary: 9:30 pm\n"
         "• Timezone: Asia/Kolkata\n\n"
         "Change them anytime: _call me Asha_, _level intermediate_, _native language tamil_, _voice on_, "
-        "_lesson time 6:30 am_, _summary time 9 pm_, _mute_ / _unmute_ daily messages."
+        "_lesson time 6:30 am_, _summary time 9 pm_, _mute_ / _unmute_ daily messages. "
+        "For a one-time voice note, add _give voice_ to any message."
     )
 
     # Native language for explanations / translation practice
@@ -647,7 +648,8 @@ async def test_voice_toggle_level_change_menu_greeting_and_thanks(db, brain, use
     assert (res.intent, res.voice) == ("settings", True)
     assert user.voice_replies is True
     assert res.replies[0] == (
-        "🔊 *Voice replies are on.* From now on you'll get a voice note along with my text. Say _voice off_ to stop."
+        "🔊 *Voice replies are on.* From now on you'll get a voice note along with my text. Say _voice off_ to stop — "
+        "or add _give voice_ to a single message for a one-time voice note."
     )
 
     res = await say(db, brain, user, "voice on")
@@ -715,6 +717,48 @@ async def test_voice_toggle_level_change_menu_greeting_and_thanks(db, brain, use
     assert res.replies[0] == (
         "I didn't catch any words there. You can type a message or send a voice note — say *menu* to see what I can do."
     )
+
+
+async def test_voice_reply_only_when_explicitly_requested(db, brain, user_factory):
+    from app.notifier import is_bare_voice_request, wants_voice_reply
+
+    user = await user_factory(name="Sachin")
+
+    # Normal text messages and plain voice notes get text-only replies.
+    res = await say(db, brain, user, "How are you")
+    assert res.voice is False
+    res = await say(db, brain, user, "She don't like tea.", is_voice=True)
+    assert res.voice is False
+
+    # Asking for voice in that message attaches a voice note (one-off, not saved).
+    for text in (
+        "How are you? give voice",
+        "Please send a voice note: She don't like tea.",
+        "Reply in voice: Is this correct: I went to the market yesterday.",
+    ):
+        res = await say(db, brain, user, text)
+        assert res.voice is True, text
+    assert user.voice_replies is False
+
+    # A bare "give voice" request gets a short reply that is ready to be spoken.
+    res = await say(db, brain, user, "give voice")
+    assert (res.intent, res.voice) == ("voice_request", True)
+    assert "voice" in res.replies[0].lower()
+
+    # Capability questions, unrelated chat and "voice off" do not send voice notes.
+    for text in ("Will you communicate with voice msg", "but I want to mention ma'am", "voice off"):
+        res = await say(db, brain, user, text)
+        assert res.voice is False, text
+
+    assert wants_voice_reply("give voice")
+    assert wants_voice_reply("Please send a voice note")
+    assert wants_voice_reply("voice la reply pannu")
+    assert wants_voice_reply("voice venum")
+    assert is_bare_voice_request("voice note please")
+    assert not wants_voice_reply("She don't like tea.")
+    assert not wants_voice_reply("Will you communicate with voice msg")
+    assert not wants_voice_reply("voice off")
+    assert not wants_voice_reply("but I want to mention ma'am")
 
 
 # ── Lesson flow through the brain ──────────────────────────────────────

@@ -253,6 +253,7 @@ Grade the student's answer for the task. Be encouraging but honest. Reply ONLY w
 {"score": <0-100>, "correct": <true|false>, "feedback": "<1-2 short sentences>",
  "corrections": [{"original": "<wrong part>", "corrected": "<fixed part>", "category": "grammar|vocabulary|spelling|sentence|speaking", "explanation": "<short reason>"}]}
 Rules: corrections lists only real mistakes; if the answer is good, return an empty list.
+Polite address words (Ma'am, Madam, Sir, Ji) are not mistakes.
 Do not ask the student to add more details, reasons or examples.
 For open sentence tasks require the target word to be used correctly and at least 4 words."""
 
@@ -685,8 +686,8 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
         return {
             "reply": (
                 "Yes — you can send me voice notes anytime and I'll understand them and reply. "
-                "Say _voice on_ if you'd also like a spoken reply when text-to-speech is available. "
-                "If voice transcription is temporarily down, just type your message and I'll help as usual."
+                "I reply in text by default; add _give voice_ to any message (or say _voice on_) when you'd like "
+                "a spoken reply too. If voice transcription is temporarily down, just type your message and I'll help as usual."
             ),
             "corrections": [],
         }
@@ -829,6 +830,9 @@ Intent guide:
 
 For "tutor"/"chat"/"unknown", "reply" must NOT repeat the corrections as a list (the app appends them separately) — just teach/praise naturally.
 When the user asks to check or correct a sentence: if it is correct, reply simply "This is correct — well done!" (do NOT suggest adding details, reasons or examples). If it needs fixing, give the corrected sentence and at most a one-line reason; do not ask the student to add more details unless they asked for improvement tips.
+Polite address words — Ma'am, Madam, Sir, Ji, Mr, Mrs, Ms — used when speaking to someone (e.g. "Ma'am I came yesterday", "I came yesterday, ma'am") are natural in Indian English. NEVER list them as mistakes, never tell the student to remove them, and do not mark a sentence wrong just because it includes them.
+If the user says they want to keep or mention a word or phrase (e.g. "but I want to mention Ma'am"), respect their choice: confirm it is fine and show one natural sentence that includes it (e.g. "Ma'am, I came yesterday." or "I came yesterday, Ma'am."). Do not argue or just give a dictionary definition.
+If the message includes a voice-reply request such as "give voice", "reply in voice" or "send a voice note", ignore that phrase when answering — it only asks the app to attach a voice note. Classify and grade the remaining message normally.
 Today is {today}. Use this to resolve dates.
 The user may write in Thanglish (Tamil words typed in Latin letters, e.g. "inniki food ku 200 selavu aachu", "naalaikku 7 manikku remind pannu", "english epdi improve pannalam"). Understand it and classify the intent exactly as if it were English, but always write "reply" in clear English because you are their English tutor. When the user asks what a Thanglish/Tamil word means ("meaning of seri"), explain that word — do not treat it as a spelling error. Put only real English mistakes in "corrections"; never list Thanglish or Tamil words as mis-spelled English."""
 

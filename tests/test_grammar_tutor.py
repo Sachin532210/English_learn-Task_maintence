@@ -189,6 +189,19 @@ def test_demo_tutor_confirms_correct_sentence():
     assert out["corrections"] == []
 
 
+def test_llm_prompt_protects_polite_address_and_ignores_voice_request():
+    from app.ai.tutor import _GRADE_SYSTEM, _intent_system_prompt
+
+    prompt = _intent_system_prompt(
+        "Sachin", "intermediate", "2026-12-25", "Asia/Kolkata",
+        "Friday, 25 December 2026, 03:30 PM",
+    )
+    assert "Ma'am" in prompt and "NEVER list them as mistakes" in prompt
+    assert "give voice" in prompt
+    assert "add one short example" not in prompt
+    assert "Polite address words (Ma'am, Madam, Sir, Ji) are not mistakes." in _GRADE_SYSTEM
+
+
 def test_demo_tutor_handles_small_talk_without_grading_it():
     for text in ("Hey how are you", "How are you doing?", "hey there how are you", "how are you today"):
         out = T.demo_tutor_reply(text)

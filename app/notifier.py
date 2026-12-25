@@ -36,8 +36,39 @@ def plain_for_speech(text: str) -> str:
     return s.strip()
 
 
-def is_voice_requested(user: User, inbound_kind: str | None) -> bool:
-    return inbound_kind == "voice" or bool(user.voice_replies)
+# Explicit "give voice" / "reply in voice" requests (English and Thanglish), e.g.
+# "give voice", "send me a voice note", "reply in voice", "voice la reply pannu".
+_VOICE_REQUEST_RE = re.compile(
+    r"(?:"
+    r"\b(?:give|send|share|reply|respond|answer|say|read|record|talk|use|want|need|prefer|speak)\b"
+    r"[^.?!\n]{0,40}\b(?:voice|audio)\b"
+    r"|\bvoice\s*(?:la|il|-la|-il)\b"
+    r"|\b(?:voice|audio)\b[^.?!\n]{0,30}\b(?:venum|vendum|anum|kudunga|kudu|kaattu|kaatu|sollu|sollunga|pesu|pesunga|pannu|pannunga)\b"
+    r"|\b(?:speak|say|read)\s+(?:it|this|that|the\s+reply|your\s+reply)\b(?:\s+(?:aloud|out\s+loud))?"
+    r")",
+    re.I,
+)
+_BARE_VOICE_RE = re.compile(
+    r"^(?:please\s+)?(?:(?:give|send)(?:\s+me)?(?:\s+a)?\s+)?"
+    r"(?:voice|audio)(?:\s+(?:note|msg|message|reply|response|answer))?"
+    r"(?:\s+please)?[\s,.!?]*$",
+    re.I,
+)
+
+
+def is_bare_voice_request(text: str) -> bool:
+    """True for a standalone "give voice" / "voice note please" request."""
+    return bool(_BARE_VOICE_RE.match((text or "").strip()))
+
+
+def wants_voice_reply(text: str) -> bool:
+    """True only when this message explicitly asks for a voice/spoken reply."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if is_bare_voice_request(raw):
+        return True
+    return bool(_VOICE_REQUEST_RE.search(raw))
 
 
 class Notifier:

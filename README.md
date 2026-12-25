@@ -59,8 +59,12 @@ Cloud API number and an OpenAI-compatible API key.
   commands, expenses, reminders, lesson controls and settings work offline.
 
 **Voice**
-- WhatsApp voice notes: downloaded, transcribed (Whisper when live), routed through the same
-  brain; replies can be sent back as voice notes (`voice on`).
+- WhatsApp voice notes: downloaded, transcribed (Gemini audio input or Whisper when live), routed
+  through the same brain. Replies are text by default.
+- Want a voice note back? Mention it in that message — `give voice`, `send a voice note`,
+  `reply in voice` (or Thanglish like `voice la reply pannu`) — and SAISH sends a voice note too,
+  just for that reply. `voice on` turns on voice notes for every reply (`voice off` stops it).
+  Incoming voice notes are transcribed and answered in text unless you ask for voice.
 - Dashboard: mic button (browser speech recognition, with server STT fallback) and a **call
   mode** that reads replies aloud (server TTS or the browser's `speechSynthesis`).
 
@@ -142,7 +146,8 @@ transcript would contain).
 | `change name kumar` / `call me Asha` | Change what SAISH calls you |
 | `level beginner` / `intermediate` / `advanced` | Switch curriculum level (a ready plan refreshes) |
 | `native tamil` / `native hindi` … | Pick your native language for translations & explanations |
-| `voice on` / `voice off` | Send voice notes along with text replies (when TTS is live) |
+| `give voice` / `send a voice note` (with any message, or alone) | One-off voice note reply along with the text (when TTS is live) |
+| `voice on` / `voice off` | Voice note along with every text reply / back to text only (when TTS is live) |
 | `lesson time 6:30 am`, `summary time 9 pm` | Change daily lesson drop / evening summary time |
 | `mute` / `unmute` | Pause / resume scheduled daily lesson drops and evening summaries |
 | `settings`, `menu`, `summary`, `pause` | Settings, menu, today's wrap-up, pause an active lesson |
@@ -486,7 +491,7 @@ $env:PYTHONIOENCODING="utf-8"
 python -m pytest -q
 ```
 
-Last full run: **482 passed** (~68 s).
+Last full run: **484 passed** (~67 s).
 
 | File | Covers |
 | --- | --- |

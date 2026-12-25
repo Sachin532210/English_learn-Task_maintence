@@ -36,7 +36,7 @@ from app.ai.tutor import (
 )
 from app.config import Settings
 from app.models import LEVEL_LABELS, Plan, User
-from app.notifier import is_voice_requested
+from app.notifier import is_bare_voice_request, wants_voice_reply
 from app.services import english as english_svc
 from app.services import expenses as expense_svc
 from app.services import roleplay as roleplay_svc
@@ -415,7 +415,11 @@ class Brain:
         tz = user.timezone or self.settings.default_tz
         today = local_today(tz, now)
         now_local = local_now(tz, now)
-        voice = is_voice or bool(user.voice_replies)
+        # Voice notes are opt-in per message: reply by voice only when the user
+        # asks for it ("give voice", "send a voice note", ...) or has turned on
+        # the persistent `voice on` preference. Incoming voice notes and other
+        # messages get normal text replies by default.
+        voice = bool(user.voice_replies) or wants_voice_reply(text)
         if user.context is None:
             user.context = {}
 
@@ -633,7 +637,8 @@ class Brain:
             "• _my tasks_ · _done 1_ · _delete 1_\n\n"
             "*Settings*\n"
             "• _level beginner_ · _voice on_ · _call me Asha_ · _settings_\n"
-            "• _mute_ / _unmute_ — pause or resume the scheduled daily messages\n\n"
+            "• _mute_ / _unmute_ — pause or resume the scheduled daily messages\n"
+            "• Add _give voice_ to any message for a one-time voice note reply\n\n"
             "You can send a voice note for anything. What would you like to do?"
         )
 
@@ -651,7 +656,8 @@ class Brain:
             f"• Daily summary: {format_hhmm(user.summary_time)}\n"
             f"• Timezone: {user.timezone}\n\n"
             "Change them anytime: _call me Asha_, _level intermediate_, _native language tamil_, _voice on_, "
-            "_lesson time 6:30 am_, _summary time 9 pm_, _mute_ / _unmute_ daily messages."
+            "_lesson time 6:30 am_, _summary time 9 pm_, _mute_ / _unmute_ daily messages. "
+            "For a one-time voice note, add _give voice_ to any message."
         )
 
     # ── Settings commands ──────────────────────────────────────────────
@@ -688,6 +694,14 @@ class Brain:
                 "settings", t.voice,
             )
 
+        # Standalone "give voice" / "voice note" request: answer with a voice note.
+        if is_bare_voice_request(t.text):
+            return BrainResult(
+                ["🔊 Sure — here's my voice reply! Add _give voice_ to any message and I'll send a voice note "
+                 "along with my text."],
+                "voice_request", True,
+            )
+
         # Voice replies on/off
         if _VOICE_OFF_RE.search(low) or s in {"voice off", "voice replies off", "voice notes off", "text only", "stop voice"}:
             if not user.voice_replies and s not in ("voice off",):
@@ -699,7 +713,8 @@ class Brain:
                 return BrainResult(["🔊 Voice replies are already *on* — I'll send a voice note along with my text."], "settings", True)
             user.voice_replies = True
             return BrainResult(
-                ["🔊 *Voice replies are on.* From now on you'll get a voice note along with my text. Say _voice off_ to stop."],
+                ["🔊 *Voice replies are on.* From now on you'll get a voice note along with my text. Say _voice off_ to stop — "
+                 "or add _give voice_ to a single message for a one-time voice note."],
                 "settings", True,
             )
 
