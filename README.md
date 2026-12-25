@@ -165,9 +165,6 @@ If the amount is missing ("I spent on food"), SAISH asks for just the number and
 `remind me to go to gym every morning at 6` · `task: buy milk` · `add a task` (asks what the
 task is) · `my tasks` · `done 1` · `delete 1` · `delete last task`
 
-**Out of scope:** sales-lead / CRM requests (`show leads`, `add a lead`, …) get a clear note
-that SAISH is an English tutor and personal assistant, not a CRM — never fake praise.
-
 ---
 
 ## Configuration
@@ -474,19 +471,19 @@ $env:PYTHONIOENCODING="utf-8"
 python -m pytest -q
 ```
 
-Last full run: **474 passed** (~104 s).
+Last full run: **478 passed** (~86 s).
 
 | File | Covers |
 | --- | --- |
 | `tests/test_parser.py` | Dates, amounts (₹, k / lakh, words), categories, levels, periods, recurrence, delete-last/undo detection |
-| `tests/test_grammar_tutor.py` | Heuristic grammar checker, corrections and explanations, tutor flow, small talk, scope replies |
+| `tests/test_grammar_tutor.py` | Heuristic grammar checker, corrections and explanations, tutor flow, small talk, unknown fragments |
 | `tests/test_llm_cooldown.py` | LLM endpoint cooldown on 401/402/403/429 and SpeechService degraded flags |
 | `tests/test_expenses.py` | Expense service: categories, totals, period summaries, formatting |
 | `tests/test_tasks.py` | Task CRUD, recurrence, due reminder selection, labels |
 | `tests/test_english.py` | Curriculum, plans, grading, streak, SRS vocabulary, mistakes, progress |
 | `tests/test_scheduler_summary.py` | Reminder/lesson/summary ticks, idempotency, daily summary text, mute/quiet |
 | `tests/test_supernova.py` | SuperFluency 7-step plan and grading, SRS ladder, gems/badges, speaking report, native languages, roleplay flows + dashboard parity |
-| `tests/test_brain.py` | Demo-mode routing: onboarding, menu, settings, lesson flow, expenses, tasks, grammar, roleplay escapes, mute, scope replies |
+| `tests/test_brain.py` | Demo-mode routing: onboarding, menu, settings, lesson flow, expenses, tasks, grammar, roleplay escapes, mute, unknown fragments |
 | `tests/test_tanglish.py` | Thanglish → English normalisation + end-to-end Tanglish chat, expenses, reminders, lesson controls, settings, and untouched English paths |
 | `tests/test_api.py` | Dashboard API: profile (incl. quiet), overview, expenses, tasks, progress, chat send/history/clear (chat never pushes to WhatsApp), voice upload + audio serving, `DASHBOARD_TOKEN` |
 | `tests/test_auth.py` | Password hashing, admin-only account creation/claim/isolation, per-account session cookies, login/logout/me endpoints, login throttling, cookie flags, token coexistence, WhatsApp-number updates |

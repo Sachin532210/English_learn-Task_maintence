@@ -753,6 +753,44 @@ def _rule_there_is(text: str) -> tuple[str, list[Correction]]:
     return out, corrections
 
 
+# ── Common typos in everyday writing (case-preserving fix) ─────────────
+
+_COMMON_MISSPELLINGS = {
+    "teh": "the", "adn": "and", "nad": "and", "taht": "that", "waht": "what", "whcih": "which",
+    "wich": "which", "thier": "their", "freind": "friend", "freinds": "friends", "recieve": "receive",
+    "recieved": "received", "seperate": "separate", "seperately": "separately", "definately": "definitely",
+    "occured": "occurred", "untill": "until", "beleive": "believe", "beleived": "believed",
+    "accomodate": "accommodate", "acheive": "achieve", "adress": "address", "buisness": "business",
+    "calender": "calendar", "collegue": "colleague", "comming": "coming", "comittee": "committee",
+    "completly": "completely", "diffrent": "different", "existance": "existence", "foriegn": "foreign",
+    "goverment": "government", "grammer": "grammar", "happend": "happened", "immediatly": "immediately",
+    "knowlege": "knowledge", "neccessary": "necessary", "necesary": "necessary", "occassion": "occasion",
+    "persue": "pursue", "posession": "possession", "publically": "publicly", "recomend": "recommend",
+    "refered": "referred", "relevent": "relevant", "responsable": "responsible", "succesful": "successful",
+    "successfull": "successful", "tommorow": "tomorrow", "tomorow": "tomorrow", "truely": "truly",
+    "wierd": "weird", "writting": "writing", "speling": "spelling",
+    "deatils": "details", "detials": "details", "requirment": "requirement", "requirments": "requirements",
+}
+
+
+def _rule_common_misspellings(text: str) -> tuple[str, list[Correction]]:
+    corrections: list[Correction] = []
+    out = text
+    for wrong, right in _COMMON_MISSPELLINGS.items():
+        rx = re.compile(rf"\b{re.escape(wrong)}\b", re.I)
+        for m in list(rx.finditer(out)):
+            word = m.group(0)
+            if word.isupper():
+                fixed = right.upper()
+            elif word[:1].isupper():
+                fixed = right.capitalize()
+            else:
+                fixed = right
+            corrections.append(Correction(word, fixed, "spelling", f"Common spelling: '{right}'."))
+            out = out[: m.start()] + fixed + out[m.end():]
+    return out, corrections
+
+
 RULES = [
     _R_IRREGULAR,
     _rule_aux_past_after,
@@ -764,6 +802,7 @@ RULES = [
     _rule_be_base_verb,
     _rule_articles_and_capital,
     _rule_there_is,
+    _rule_common_misspellings,
 ]
 
 

@@ -393,14 +393,6 @@ _DECLINE_WORDS = {
     "no", "nope", "nah", "not now", "later", "cancel", "never mind", "nevermind", "stop", "wait",
 }
 _BYE_WORDS = {"bye", "byebye", "goodbye", "good bye", "see you", "see ya", "cya", "good night", "goodnight", "ttyl"}
-# CRM / sales requests SAISH does not handle — answer plainly instead of calling them a "sentence".
-_LEADS_SCOPE_RE = re.compile(
-    r"\b(?:show|list|view|get|find|open|add|create|new|update|edit|delete|remove|assign|follow[\s-]?up|"
-    r"my|all|any|no|the)\b[^.!?\n]{0,30}\bleads?\b"
-    r"|\bleads?\b[^.!?\n]{0,30}\b(?:list|details?|deatils?|follow[\s-]?up|added|create|add|show|notes?|status)\b"
-    r"|^\s*(?:lead|leads|crm)\s*$",
-    re.I,
-)
 _IMPERATIVE_START_RE = re.compile(
     r"^(?:please\s+)?(?:show|list|display|view|add|create|delete|remove|update|edit|change|open|close|set|"
     r"send|get|find|search|follow[\s-]?up|assign|remind|start|stop|pause|wait|cancel|confirm|buy|order|book|"
@@ -412,6 +404,57 @@ _QUESTION_START_RE = re.compile(
     r"is|are|am|should|shall|have|has)\b",
     re.I,
 )
+# Things that are always about learning English, so a request containing one of
+# these (e.g. "could you check my English sentence?") is learning help, not an
+# unsupported app request.
+_LEARNING_WORD_RE = re.compile(
+    r"\b(?:english|grammar|grammatical|word|words|sentence|sentences|meaning|mean|spell(?:ing)?|"
+    r"pronounce|pronunciation|translate|translation|correct|correction|mistake|mistakes|lesson|"
+    r"practice|practise|learn|learning|study|teach|explain|explanation|example|vocabulary|vocab|"
+    r"speak|speaking|fluent|fluency|thanglish|tanglish|roleplay|role\s?play|hint|answer|question|"
+    r"exercise|test|quiz|level|tense|verb|noun|pronoun|article|preposition)\b",
+    re.I,
+)
+# Requests asking SAISH to run an action it does not offer. Kept generic (no
+# domain keywords): such messages get an honest "I'm not sure how to help with
+# that yet" menu instead of being mistaken for an English practice sentence.
+_REQUEST_QUESTION_RE = re.compile(
+    r"^(?:please\s+)?(?:can|could|would|will)\s+(?:you|u)\s+(?:please\s+)?"
+    r"(?:show|list|display|view|give|send|get|find|open|close|add|create|delete|remove|update|edit|"
+    r"change|assign|follow[\s-]?up|look\s+at|check|see|share|provide|make|do)\b",
+    re.I,
+)
+_REQUEST_DESIRE_RE = re.compile(
+    r"^(?:i|we)\s+(?:want|need|would\s+like|wanna|wish)\s+to\s+"
+    r"(?:add|create|delete|remove|update|edit|show|list|view|assign|follow[\s-]?up|upload|download|submit)\b",
+    re.I,
+)
+_LET_ME_RE = re.compile(r"^(?:please\s+)?let\s+me\s+(?:know|see|check|have|view|list|get)\b", re.I)
+
+_FALLBACK_REPLY = (
+    "I'm not sure how to help with that yet. I'm SAISH — your English tutor and personal assistant. I can help you:\n"
+    "• practise English — _start lesson_, _roleplay_, or send me a sentence to check\n"
+    "• track expenses — _I spent ₹200 on food today_\n"
+    "• set tasks & reminders — _remind me to call mom tomorrow at 7 pm_\n"
+    "Say *menu* to see everything."
+)
+
+
+def looks_like_unsupported_request(text: str) -> bool:
+    """True for a plain request for an action outside SAISH's features.
+
+    Deliberately generic — no product/domain words. Messages about learning
+    English are never treated as unsupported requests.
+    """
+    raw = (text or "").strip()
+    if not raw or _LEARNING_WORD_RE.search(raw):
+        return False
+    return bool(
+        _IMPERATIVE_START_RE.match(raw)
+        or _REQUEST_QUESTION_RE.match(raw)
+        or _REQUEST_DESIRE_RE.match(raw)
+        or _LET_ME_RE.match(raw)
+    )
 # Auxiliaries and common verbs: enough to tell a learner sentence from a command/fragment.
 # (Bare pronouns are not enough — "Yes I more practice" isn't a sentence.)
 _SENTENCE_HINT_RE = re.compile(
@@ -440,7 +483,7 @@ def _looks_like_practice_sentence(text: str) -> bool:
         r"^(?:i|i'm|we|we're|you|you're|he|he's|she|she's|they|they're|there|there's)\b", raw, re.I
     ):
         return False
-    if _IMPERATIVE_START_RE.match(raw):
+    if _IMPERATIVE_START_RE.match(raw) or looks_like_unsupported_request(raw):
         return False
     return bool(_SENTENCE_HINT_RE.search(raw))
 
@@ -458,6 +501,9 @@ _MENU_HINT = (
 def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermediate") -> dict[str, Any]:
     """Rule-based reply used when no LLM is configured. Returns {"reply", "corrections"}."""
     raw = (text or "").strip()
+    # "help, <anything>" is a request for the menu — never graded as a sentence.
+    if re.match(r"^help\s*[,:;!-]\s*\S", raw, re.I):
+        return {"reply": _MENU_HINT, "corrections": []}
     # "Is this correct: She don't like tea." / 'correct this: "..."' → check only the quoted sentence.
     candidate = raw
     if _CORRECT_TRIGGERS.search(raw):
@@ -634,16 +680,6 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
             "corrections": [],
         }
 
-    # CRM-style requests are outside SAISH's scope — say so plainly.
-    if _LEADS_SCOPE_RE.search(raw):
-        return {
-            "reply": (
-                "I'm SAISH — your English tutor and personal assistant, so I can't manage sales leads or CRM contacts. "
-                "I can help you practise English, track expenses and set tasks/reminders.\n" + _MENU_HINT
-            ),
-            "corrections": [],
-        }
-
     if not has_english_content(raw):
         if len(letters) == 1:
             word = letters[0].lower()
@@ -663,6 +699,9 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
             "corrections": [],
         }
 
+    if looks_like_unsupported_request(raw):
+        return {"reply": _FALLBACK_REPLY, "corrections": []}
+
     if raw.rstrip().endswith("?") or _QUESTION_START_RE.match(raw.strip()):
         return {
             "reply": (
@@ -673,16 +712,7 @@ def demo_tutor_reply(text: str, name: str | None = None, level: str = "intermedi
         }
 
     if not _looks_like_practice_sentence(raw):
-        return {
-            "reply": (
-                "I'm not sure how to help with that yet. I'm SAISH — your English tutor and personal assistant. I can help you:\n"
-                "• practise English — _start lesson_, _roleplay_, or send me a sentence to check\n"
-                "• track expenses — _I spent ₹200 on food today_\n"
-                "• set tasks & reminders — _remind me to call mom tomorrow at 7 pm_\n"
-                "Say *menu* to see everything."
-            ),
-            "corrections": [],
-        }
+        return {"reply": _FALLBACK_REPLY, "corrections": []}
 
     return {
         "reply": (

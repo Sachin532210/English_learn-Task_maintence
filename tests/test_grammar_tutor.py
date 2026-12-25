@@ -35,6 +35,15 @@ def test_check_grammar_fixes_common_mistakes(wrong, right, needle_in_explanation
     assert needle_in_explanation.lower() in first.explanation.lower()
 
 
+def test_check_grammar_fixes_common_typos():
+    corrected, corrections = G.check_grammar("I recieve teh invoice.")
+    assert corrected == "I receive the invoice."
+    assert {c.category for c in corrections} == {"spelling"}
+    corrected, corrections = G.check_grammar("There are no invoice deatils.")
+    assert corrected == "There are no invoice details."
+    assert corrections and corrections[0].original == "deatils"
+
+
 @pytest.mark.parametrize(
     "sentence",
     [
@@ -205,16 +214,28 @@ def test_demo_tutor_handles_acknowledgements_and_signoffs():
     assert "thanglish" in T.demo_tutor_reply("Thanglish")["reply"].lower()
 
 
-def test_demo_tutor_does_not_praise_commands_or_fragments():
-    for text in ("Show the notes", "New word", "change name kumar", "Remove it", "this is BNI", "Yes I more practice"):
+def test_demo_tutor_does_not_praise_commands_fragments_or_unknown_requests():
+    for text in (
+        "Show the notes", "New word", "change name kumar", "Remove it", "this is BNI",
+        "Yes I more practice", "Show invoices", "hello colud you show invoices",
+        "I want to add a client", "let me know follow up invoices",
+        "could you show the invoices",
+    ):
         reply = T.demo_tutor_reply(text)["reply"]
         assert "clear and correct" not in reply.lower(), text
         assert "saish" in reply.lower(), text
+        assert "good question" not in reply.lower(), text
+    # A help-prefixed message gets the menu hint, not a lesson grade.
+    assert "menu" in T.demo_tutor_reply("help, Show my invoices")["reply"].lower()
 
 
-def test_demo_tutor_explains_crm_scope_and_identity():
-    for text in ("Show leads", "help, Show my leads", "let me know follow up leads", "I want to add a lead"):
-        assert "can't manage sales leads" in T.demo_tutor_reply(text)["reply"], text
+def test_demo_tutor_typo_sentence_gets_correction_not_praise():
+    out = T.demo_tutor_reply("there are no invoice deatils")
+    assert "invoice details" in out["reply"]
+    assert "clear and correct" not in out["reply"].lower()
+
+
+def test_demo_tutor_identity_and_voice_small_talk():
     assert "You're *Sachin*" in T.demo_tutor_reply("What's my name", name="Sachin")["reply"]
     assert "SAISH" in T.demo_tutor_reply("What is your name")["reply"]
     assert "voice notes" in T.demo_tutor_reply("Will you communicate with voice msg")["reply"]

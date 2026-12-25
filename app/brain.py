@@ -31,6 +31,7 @@ from app.ai.tutor import (
     demo_tutor_reply,
     format_corrections_block,
     grade_choice,
+    looks_like_unsupported_request,
     llm_understand,
 )
 from app.config import Settings
@@ -232,10 +233,10 @@ _NATIVE_LANG_RES = [
     re.compile(r"^(?:explain|teach)\s+(?:me\s+)?in\s+(.+)$", re.I),
 ]
 
-# Roleplay commands.
+# Roleplay commands (tolerates common typos like "rolepaly" / "rolepay").
 _ROLEPLAY_CMD_RE = re.compile(
     r"^(?:(?:start|begin|do|try|play|let'?s\s+(?:do|try|play|start))\s+)?(?:a\s+|the\s+)?"
-    r"role\s?-?play(?:\s+(?:about\s+|with\s+)?(.+))?$",
+    r"role?\s*-?\s*(?:play|paly|pay|plaay)(?:s)?(?:\s+(?:about\s+|with\s+)?(.+))?$",
     re.I,
 )
 _END_ROLEPLAY_RE = re.compile(
@@ -255,8 +256,6 @@ _ROLEPLAY_ESCAPE_RE = re.compile(
     r"(?:add|create|make|new|set)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:task|todo|to-do|reminder)\b.*|"
     r"remind\s+me\b.*|"
     r"(?:my|show|list|view|pending|today'?s?|all)\s+(?:tasks?|reminders?)\b.*|"
-    r"(?:show|list|view|see|check|open|get|find|add|create|new|update|edit|delete|remove|assign|"
-    r"follow[\s-]?up|my|all|any|no)\b[^.!?\n]{0,30}\bleads?\b.*|"
     r"(?:delete|remove|complete|done|finish)\s+(?:task\s*)?#?\d+\b.*|"
     r"(?:expenses?|spending)\b.*|"
     r"(?:menu|help|commands|settings|my settings|profile)\b.*"
@@ -299,19 +298,6 @@ _ADD_TASK_BARE_RE = re.compile(
     r"^(?:please\s+)?(?:add|create|make|new|set)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:task|todo|to-do|reminder)"
     r"(?:\s+please)?[\s.!?]*$",
     re.I,
-)
-# CRM / sales-lead requests are outside SAISH's scope.
-_LEADS_REQ_RE = re.compile(
-    r"\b(?:show|list|view|get|find|open|see|check|add|create|new|update|edit|delete|remove|assign|"
-    r"follow[\s-]?up|my|all|any|no|the)\b[^.!?\n]{0,30}\bleads?\b"
-    r"|\bleads?\b[^.!?\n]{0,30}\b(?:list|details?|deatils?|follow[\s-]?up|added|create|add|show|notes?|status)\b"
-    r"|^(?:help[\s,]+)?(?:show\s+)?(?:my\s+)?(?:lead|leads|crm)\s*$",
-    re.I,
-)
-_LEADS_SCOPE_TEXT = (
-    "I'm SAISH — your English tutor and personal assistant, so I can't manage sales leads or CRM contacts. "
-    "I can help you practise English, track expenses and set tasks or reminders.\n"
-    "Say *menu* to see everything I can do."
 )
 # Questions about SAISH / the user that should never be graded as a lesson answer or roleplay turn.
 _META_QUESTION_RE = re.compile(
@@ -1120,11 +1106,6 @@ class Brain:
                 "create_task", t.voice,
             )
 
-        # CRM / sales-lead requests are outside SAISH's scope (after task parsing so
-        # "add task follow up leads" still becomes a task).
-        if _LEADS_REQ_RE.search(t.text):
-            return BrainResult([_LEADS_SCOPE_TEXT], "out_of_scope", t.voice)
-
         # Delete last (expense / task) — before add so "delete last expense" is never parsed as an add
         what = parse_delete_last(t.text)
         if what is not None:
@@ -1160,8 +1141,8 @@ class Brain:
             if idx is not None:
                 return await self._cmd_delete_task_index(t, idx)
 
-        # Greeting / menu / thanks
-        if s in _MENU_WORDS:
+        # Greeting / menu / thanks ("help, ..." is treated like "help")
+        if s in _MENU_WORDS or re.match(r"^help\s*[,:;!-]", s):
             return BrainResult([self._menu_text(user)], "menu", t.voice)
         if _is_greeting(t.text) or (s in {"hi saish", "hello saish", "hey saish", "hi there saish"}):
             greeting = summary_svc.greeting_for(t.now_local)
@@ -1309,6 +1290,15 @@ class Brain:
             res = await self._tutor(t)
             res.intent = "tutor"
             return await self._with_waiting_note(t, res)
+        # A request for something SAISH doesn't offer ("show invoices", "could you
+        # show the invoices", ...) is not a wrong lesson answer — answer it as the
+        # tutor normally would and keep the question waiting.
+        if looks_like_unsupported_request(raw) and not english_svc.answer_matches(item, raw):
+            target = str(payload.get("target", "")).lower()
+            if item.kind not in ("sentence", "speak") or not target or target not in raw_low:
+                res = await self._tutor(t)
+                res.intent = "tutor"
+                return await self._with_waiting_note(t, res)
         # Questions asked *about* the question go to the tutor instead of being graded.
         is_question = raw.endswith("?") or bool(_QUESTION_START_RE.match(raw))
         if is_question and item.kind in ("grammar", "vocab") and payload.get("options"):

@@ -912,24 +912,15 @@ async def test_wrong_choice_is_graded_with_explanation(db, brain, user_factory):
     assert vocab_item.status == "done" and vocab_item.is_correct is False and vocab_item.attempts == 2
 
 
-# ── "Miss-communication" fixes: small talk, scope, deletes, roleplay escapes ──
+# ── "Miss-communication" fixes: small talk, commands, deletes, roleplay escapes ──
 
 
-async def test_short_replies_and_crm_requests_get_honest_answers(db, brain, user_factory):
+async def test_short_replies_and_admin_commands_get_honest_answers(db, brain, user_factory):
     user = await user_factory(name="Sachin")
 
     res = await say(db, brain, user, "Confirm")
     assert res.intent == "tutor"
     assert "got it" in res.replies[0].lower()
-
-    res = await say(db, brain, user, "Show leads")
-    assert res.intent == "out_of_scope"
-    assert "can't manage sales leads" in res.replies[0]
-    assert "clear and correct" not in res.replies[0].lower()
-
-    res = await say(db, brain, user, "help, Show my leads")
-    assert res.intent == "out_of_scope"
-    assert "can't manage sales leads" in res.replies[0]
 
     res = await say(db, brain, user, "Add a task")
     assert res.intent == "create_task"
@@ -950,9 +941,26 @@ async def test_short_replies_and_crm_requests_get_honest_answers(db, brain, user
     assert res.intent == "settings"
     assert "Kumar" in res.replies[0] and user.name == "Kumar"
 
-    res = await say(db, brain, user, "hello colud you show leads")
-    assert res.intent == "out_of_scope"
-    assert "can't manage sales leads" in res.replies[0]
+
+async def test_unknown_fragments_get_honest_menu_not_praise(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+
+    # Unknown commands/requests/fragments get an honest "not sure how to help" menu, not a lesson grade.
+    for text in (
+        "Show invoices", "hello colud you show invoices", "Show the notes",
+        "I want to add a client", "let me know follow up invoices",
+        "could you show the invoices",
+    ):
+        res = await say(db, brain, user, text)
+        assert res.intent == "tutor"
+        assert "not sure how to help" in res.replies[0].lower(), text
+        assert "clear and correct" not in res.replies[0].lower(), text
+        assert "good question" not in res.replies[0].lower(), text
+
+    # A "help, ..." prefix is treated as a request for the menu.
+    res = await say(db, brain, user, "help, Show my invoices")
+    assert res.intent == "menu"
+    assert "what i can do" in res.replies[0].lower()
 
 
 async def test_remove_that_200_on_food_today_deletes_last_expense(db, brain, user_factory):
@@ -1055,8 +1063,9 @@ async def test_meta_question_during_lesson_is_not_graded(db, brain, user_factory
     plan = await en.get_active_plan(db, user.id)
     item_id = plan.awaiting_item_id
 
-    res = await say(db, brain, user, "Help, Show my leads")
-    assert res.intent == "out_of_scope"
+    res = await say(db, brain, user, "What is your name")
+    assert res.intent == "tutor"
+    assert "SAISH" in res.replies[0]
     assert res.replies[-1] == WAITING_NOTE
     assert plan.awaiting_item_id == item_id
 
@@ -1070,3 +1079,26 @@ async def test_meta_question_during_lesson_is_not_graded(db, brain, user_factory
     assert res.intent == "hint"
     assert res.replies[0] == en.format_hint(await en.get_item(db, item_id))
     assert plan.awaiting_item_id == item_id
+
+
+async def test_unknown_request_during_lesson_is_not_graded(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    await say(db, brain, user, "start lesson")
+    plan = await en.get_active_plan(db, user.id)
+    item_id = plan.awaiting_item_id
+    item = await en.get_item(db, item_id)
+
+    for text in ("Show invoices", "could you show the invoices", "I want to add a client"):
+        res = await say(db, brain, user, text)
+        assert res.intent == "tutor", text
+        assert "not sure how to help" in res.replies[0].lower(), text
+        assert res.replies[-1] == WAITING_NOTE
+        assert plan.awaiting_item_id == item_id
+        await db.refresh(item)
+        assert item.status == "pending"
+
+    # The real lesson answer still works afterwards.
+    if item.kind in ("grammar", "vocab"):
+        answer = str((item.payload or {}).get("answer", "A"))
+        res = await say(db, brain, user, answer)
+        assert res.intent in ("lesson", "lesson_complete"), res.replies
