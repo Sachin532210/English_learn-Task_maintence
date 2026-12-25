@@ -3,8 +3,8 @@
 The active conversation lives in ``User.context["roleplay"]`` so it survives
 across messages.  Every learner turn is matched against the scenario's
 ``keywords`` (on-topic), lightly checked for grammar slips (recorded to the
-mistake notebook), scored, and rewarded with gems.  Finishing all turns
-awards the completion bonus and counts toward the ``roleplay_5`` badge.
+mistake notebook), and scored.  Finishing all turns counts toward the
+``roleplay_completed`` total used to pick the next scenario.
 """
 
 from __future__ import annotations
@@ -21,8 +21,6 @@ from app.models import User
 from app.services import english as english_svc
 
 SOURCE = "roleplay"
-GEM_TURN = english_svc.GEM_ROLEPLAY_TURN
-GEM_COMPLETE = english_svc.GEM_ROLEPLAY_BONUS
 
 
 # ── State helpers ──────────────────────────────────────────────────────
@@ -196,10 +194,6 @@ async def handle_turn(
     # Score: on-topic 0.5 · a fuller answer (≥5 words) 0.2 · clean grammar 0.3
     sc = (0.5 if matched else 0.0) + (0.2 if len(words) >= 5 else 0.0) + (0.3 if not corrections else 0.0)
 
-    gems = 0
-    if matched:
-        gems = GEM_TURN
-        user.gems = (user.gems or 0) + gems
     if corrections:
         await english_svc.record_corrections(session, user.id, corrections, source=SOURCE)
 
@@ -217,8 +211,6 @@ async def handle_turn(
     if not matched:
         reply += f"\n_Try working in:_ {turn['hint']}"
     reply += f"\n\n*{scen['partner']}:* {turn['reply']}"
-    if gems:
-        reply += f"\n💎 +{gems} gems"
 
     new_state = {
         **state,
@@ -255,7 +247,6 @@ async def finish(session: AsyncSession, user: User, today: date, *, ended: bool)
     ctx.pop("roleplay", None)
     if completed:
         ctx["roleplay_completed"] = int(ctx.get("roleplay_completed") or 0) + 1
-        user.gems = (user.gems or 0) + GEM_COMPLETE
     user.context = ctx
     await session.flush()
 
@@ -265,10 +256,6 @@ async def finish(session: AsyncSession, user: User, today: date, *, ended: bool)
         "",
         f"*Score:* {avg}% · {done}/{turns_total} turns · {matched} on-topic repl{'y' if matched == 1 else 'ies'}",
     ]
-    if completed:
-        lines.append(f"💎 +{GEM_COMPLETE} gems bonus · total {user.gems}")
-    else:
-        lines.append(f"💎 Gems total: {user.gems or 0}")
     if scen and scen.get("closing"):
         lines.append("")
         lines.append(scen["closing"])
@@ -280,11 +267,6 @@ async def finish(session: AsyncSession, user: User, today: date, *, ended: bool)
         lines.append("🌱 Nice first steps — say *hint* during a roleplay for sentence starters.")
     lines.append("")
     lines.append("Say *roleplay* for another scenario, or *report* for your lesson speaking report.")
-
-    if completed:
-        new_badges = await english_svc.award_badges(session, user)
-        for b in new_badges:
-            lines.append(f"🏅 *New badge unlocked:* {b['icon']} {b['label']} — {b['description']}")
     return "\n".join(lines)
 
 

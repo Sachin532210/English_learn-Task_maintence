@@ -27,8 +27,6 @@ Cloud API number and an OpenAI-compatible API key.
 - **Native-language support**: pick one of 12 native languages during onboarding
   (`native tamil`, `native hindi`, …) and translations/explanations use it. Type in
   **Thanglish** any time and SAISH understands; replies come back in English.
-- **Gems & badges**: earn gems for correct answers (+5 daily, +3 perfect, +3 review, roleplay
-  turns) and unlock badges; shown in the dashboard Progress view.
 - Chat naturally in English any time and get gentle **grammar correction with a short
   explanation** of the mistake; slips are saved to a mistakes notebook you can drill with
   `review`.
@@ -138,7 +136,7 @@ transcript would contain).
 | `hint` / `end roleplay` | Hint for the current question or roleplay turn; finish the roleplay |
 | `report` | Your latest speaking report |
 | `review` | Drills your open mistakes |
-| `progress` | Streak, scores, gems, badges, words due for revision, mistakes |
+| `progress` | Streak, scores, words due for revision, mistakes |
 | `mistakes` | Lists recent corrections |
 | `She don't like tea.` | Chat tutor: corrected sentence + why (and honest "not sure" for commands/fragments) |
 | `change name kumar` / `call me Asha` | Change what SAISH calls you |
@@ -372,9 +370,11 @@ curl -s http://127.0.0.1:8000/health
   `docker compose up -d --build app`.
 - Upgrade note for existing volumes: `Base.metadata.create_all` only creates missing tables, not
   new columns. Add them once, e.g.
-  `ALTER TABLE users ADD COLUMN native_language VARCHAR(20) DEFAULT 'english', ADD COLUMN gems INT DEFAULT 0, ADD COLUMN badges JSON;`
+  `ALTER TABLE users ADD COLUMN native_language VARCHAR(20) DEFAULT 'english';`
   and `ALTER TABLE plans ADD COLUMN report JSON;` (or reset the dev volumes with
-  `docker compose down -v` on a fresh install).
+  `docker compose down -v` on a fresh install). Legacy `gems` and `badges` columns from
+  earlier builds are no longer used and can be dropped:
+  `ALTER TABLE users DROP COLUMN gems, DROP COLUMN badges;`
 
 ---
 
@@ -395,7 +395,7 @@ app/
   timeutil.py          UTC helpers, timezone conversion, money/date formatting (₹, Indian grouping)
   services/
     parser.py          Rule-based intent/date/amount/category/time parsing
-    english.py         Curriculum delivery, SuperFluency 7-step plan, grading, streak, SRS, gems, report
+    english.py         Curriculum delivery, SuperFluency 7-step plan, grading, streak, SRS, report
     roleplay.py        Real-life roleplay sessions: turns, grading, hints, completion
     expenses.py        Expense CRUD, category totals, period summaries
     tasks.py           Task CRUD, recurrence, due reminders, formatting
@@ -471,7 +471,7 @@ $env:PYTHONIOENCODING="utf-8"
 python -m pytest -q
 ```
 
-Last full run: **478 passed** (~86 s).
+Last full run: **477 passed** (~61 s).
 
 | File | Covers |
 | --- | --- |
@@ -482,7 +482,7 @@ Last full run: **478 passed** (~86 s).
 | `tests/test_tasks.py` | Task CRUD, recurrence, due reminder selection, labels |
 | `tests/test_english.py` | Curriculum, plans, grading, streak, SRS vocabulary, mistakes, progress |
 | `tests/test_scheduler_summary.py` | Reminder/lesson/summary ticks, idempotency, daily summary text, mute/quiet |
-| `tests/test_supernova.py` | SuperFluency 7-step plan and grading, SRS ladder, gems/badges, speaking report, native languages, roleplay flows + dashboard parity |
+| `tests/test_supernova.py` | SuperFluency 7-step plan and grading, SRS ladder, speaking report, native languages, roleplay flows + dashboard parity |
 | `tests/test_brain.py` | Demo-mode routing: onboarding, menu, settings, lesson flow, expenses, tasks, grammar, roleplay escapes, mute, unknown fragments |
 | `tests/test_tanglish.py` | Thanglish → English normalisation + end-to-end Tanglish chat, expenses, reminders, lesson controls, settings, and untouched English paths |
 | `tests/test_api.py` | Dashboard API: profile (incl. quiet), overview, expenses, tasks, progress, chat send/history/clear (chat never pushes to WhatsApp), voice upload + audio serving, `DASHBOARD_TOKEN` |

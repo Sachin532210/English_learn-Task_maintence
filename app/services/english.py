@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import native as native_ai
@@ -68,28 +68,6 @@ STEP_LABELS = {
 
 # Spaced-repetition ladder (days between reviews after each correct recall).
 SRS_LADDER: tuple[int, ...] = (1, 2, 4, 7, 14, 30, 60, 120)
-
-# Gems & badges.
-GEM_PER_CORRECT = 2
-GEM_LESSON_BONUS = 5
-GEM_PERFECT_BONUS = 3
-GEM_REVIEW_BONUS = 3
-GEM_ROLEPLAY_TURN = 3
-GEM_ROLEPLAY_BONUS = 5
-
-BADGES: tuple[dict[str, str], ...] = (
-    {"id": "first_lesson", "label": "First step", "icon": "🌱", "description": "Complete your first daily lesson"},
-    {"id": "lesson_10", "label": "Ten lessons strong", "icon": "🎓", "description": "Complete 10 daily lessons"},
-    {"id": "streak_3", "label": "3-day streak", "icon": "🔥", "description": "Practise 3 days in a row"},
-    {"id": "streak_7", "label": "7-day streak", "icon": "🔥", "description": "Practise 7 days in a row"},
-    {"id": "streak_30", "label": "30-day streak", "icon": "🏆", "description": "Practise 30 days in a row"},
-    {"id": "words_10", "label": "Word collector", "icon": "📚", "description": "Collect 10 words in your vocabulary bank"},
-    {"id": "words_50", "label": "Vocabulary builder", "icon": "📖", "description": "Collect 50 words in your vocabulary bank"},
-    {"id": "perfect_lesson", "label": "Perfect round", "icon": "⭐", "description": "Get every question right in a daily lesson"},
-    {"id": "roleplay_5", "label": "Conversation pro", "icon": "🎭", "description": "Finish 5 roleplay conversations"},
-    {"id": "mistake_fixer", "label": "Mistake fixer", "icon": "🛠️", "description": "Resolve 5 mistakes from your notebook"},
-)
-_BADGE_BY_ID: dict[str, dict[str, str]] = {b["id"]: b for b in BADGES}
 
 
 # ── Mistakes ───────────────────────────────────────────────────────────
@@ -968,8 +946,6 @@ async def submit_answer(
     item.feedback = raw_feedback
     item.status = "done"
     item.completed_at = now
-    if is_correct:
-        user.gems = (user.gems or 0) + GEM_PER_CORRECT
     if corrections:
         await record_corrections(session, user.id, corrections, source="voice" if source == "voice" else "lesson")
     await session.flush()
@@ -1081,83 +1057,6 @@ def _skill_tip(stats: dict[str, tuple[int, int]]) -> str:
     if worst_ratio >= 1.0:
         return "Perfect round! If you want a challenge, say *level advanced* — or say *review* to lock in your mistakes."
     return tips.get(worst_kind, tips["grammar"])
-
-
-# ── Gems & badges ─────────────────────────────────────────────────────
-
-
-def _badge_public(b: dict[str, str]) -> dict[str, str]:
-    return {"id": b["id"], "label": b["label"], "icon": b["icon"], "description": b["description"]}
-
-
-async def award_badges(session: AsyncSession, user: User) -> list[dict[str, str]]:
-    """Append any newly earned badge ids to ``user.badges`` and return them."""
-    owned = [str(b) for b in (user.badges or [])]
-    earned = set(owned)
-    new: list[dict[str, str]] = []
-
-    def grant(badge_id: str) -> None:
-        if badge_id in earned:
-            return
-        b = _BADGE_BY_ID.get(badge_id)
-        if b is None:
-            return
-        earned.add(badge_id)
-        owned.append(badge_id)
-        new.append(_badge_public(b))
-
-    lessons_done = user.lessons_completed or 0
-    best_streak = max(user.longest_streak or 0, user.streak or 0)
-    ctx = user.context or {}
-    roleplay_done = int(ctx.get("roleplay_completed") or 0)
-
-    if lessons_done >= 1:
-        grant("first_lesson")
-    if lessons_done >= 10:
-        grant("lesson_10")
-    if best_streak >= 3:
-        grant("streak_3")
-    if best_streak >= 7:
-        grant("streak_7")
-    if best_streak >= 30:
-        grant("streak_30")
-    if roleplay_done >= 5:
-        grant("roleplay_5")
-
-    if not {"words_10", "words_50"} <= earned:
-        vocab_total = int((await session.execute(
-            select(func.count(VocabItem.id)).where(VocabItem.user_id == user.id)
-        )).scalar() or 0)
-        if vocab_total >= 10:
-            grant("words_10")
-        if vocab_total >= 50:
-            grant("words_50")
-    if "perfect_lesson" not in earned:
-        # A daily lesson where every graded item was correct and nothing was skipped.
-        done_count = func.sum(case((PlanItem.status == "done", 1), else_=0))
-        res = await session.execute(
-            select(Plan.id)
-            .join(PlanItem, PlanItem.plan_id == Plan.id)
-            .where(Plan.user_id == user.id, Plan.kind == "daily", Plan.status == "completed")
-            .group_by(Plan.id)
-            .having(func.sum(case((PlanItem.status != "done", 1), else_=0)) == 0)
-            .having(done_count > 0)
-            .having(func.sum(case((PlanItem.is_correct.is_(True), 1), else_=0)) == done_count)
-            .limit(1)
-        )
-        if res.scalar_one_or_none() is not None:
-            grant("perfect_lesson")
-    if "mistake_fixer" not in earned:
-        resolved = int((await session.execute(
-            select(func.count(Mistake.id)).where(Mistake.user_id == user.id, Mistake.status == "resolved")
-        )).scalar() or 0)
-        if resolved >= 5:
-            grant("mistake_fixer")
-
-    if new:
-        user.badges = owned
-        await session.flush()
-    return new
 
 
 # ── Speaking report ───────────────────────────────────────────────────
@@ -1328,7 +1227,7 @@ async def format_latest_report_message(session: AsyncSession, user: User) -> str
 
 
 async def complete_plan(session: AsyncSession, user: User, plan: Plan, items: list[PlanItem] | None = None) -> str:
-    """Finalise a plan, update streak/score, save the speaking report, award gems/badges."""
+    """Finalise a plan, update streak/score and save the speaking report."""
     items = items if items is not None else await get_plan_items(session, plan.id)
     now = utcnow()
     already_completed = plan.status == "completed"
@@ -1348,25 +1247,10 @@ async def complete_plan(session: AsyncSession, user: User, plan: Plan, items: li
         _update_streak(user, plan.plan_date)
     await session.flush()
 
-    # Gems: per-correct gems were added as each item was graded; add the bonus now.
-    bonus = 0
-    if graded and not already_completed:
-        if plan.kind == "daily":
-            bonus = GEM_LESSON_BONUS
-            skipped_check = sum(1 for it in items if it.status == "skipped")
-            if correct_total == len(graded) and skipped_check == 0:
-                bonus += GEM_PERFECT_BONUS
-        else:
-            bonus = GEM_REVIEW_BONUS
-    if not already_completed:
-        user.gems = (user.gems or 0) + bonus
-    earned_this_plan = correct_total * GEM_PER_CORRECT + bonus
-
     # Save the speaking report for this plan.
     if not already_completed or plan.report is None:
         plan.report = build_speaking_report(user, plan, items, skill_stats, graded, correct_total)
         await session.flush()
-    new_badges = await award_badges(session, user) if not already_completed else []
 
     is_review = plan.kind == "review"
     lines = [
@@ -1394,10 +1278,7 @@ async def complete_plan(session: AsyncSession, user: User, plan: Plan, items: li
         if (user.longest_streak or 0) > (user.streak or 0):
             streak_txt += f" · best: {user.longest_streak}"
         lines.append(streak_txt)
-    lines.append(f"💎 Gems earned: *+{earned_this_plan}* · total {user.gems}")
     lines.append(f"💡 {_skill_tip(skill_stats)}")
-    for b in new_badges:
-        lines.append(f"🏅 *New badge unlocked:* {b['icon']} {b['label']} — {b['description']}")
     if not is_review:
         nxt = next_topic(plan.level or user.level, plan.lesson_index + 1)
         lines.append("")
@@ -1413,10 +1294,6 @@ async def format_progress_message(session: AsyncSession, user: User, today: date
     lines.append(f"*Level:* {LEVEL_LABELS.get(user.level, user.level)}")
     lines.append(f"🔥 *Streak:* {stats['streak']} day{'s' if stats['streak'] != 1 else ''} (best {stats['longest_streak']})")
     lines.append(f"🎓 Lessons completed: *{stats['lessons_completed']}*")
-    owned = [b for b in stats["badges"] if b["earned"]]
-    lines.append(f"💎 Gems: *{stats['gems']}* · 🏅 Badges: *{len(owned)}/{len(stats['badges'])}*")
-    if owned:
-        lines.append("🏅 " + " ".join(f"{b['icon']} {b['label']}" for b in owned))
     lines.append(f"🌐 Explanations in: {stats['native_language_label']}")
     lines.append("")
     if stats["trend"]:
@@ -1535,7 +1412,7 @@ async def progress_overview(session: AsyncSession, user: User, today: date, tz_n
     today_plan = by_date.get(today)
     streak = live_streak(user, today)
 
-    # Speaking reports (newest first, max 10) and badges
+    # Speaking reports (newest first, max 10)
     reports: list[dict[str, Any]] = []
     for p in reversed(plans):
         if not p.report:
@@ -1547,19 +1424,12 @@ async def progress_overview(session: AsyncSession, user: User, today: date, tz_n
         reports.append(r)
         if len(reports) >= 10:
             break
-    owned = {str(b) for b in (user.badges or [])}
-    badges = [
-        {**_badge_public(b), "earned": b["id"] in owned}
-        for b in BADGES
-    ]
 
     return {
         "level": user.level,
         "level_label": LEVEL_LABELS.get(user.level, user.level),
         "native_language": user.native_language or "english",
         "native_language_label": native_ai.label_for(user.native_language),
-        "gems": user.gems or 0,
-        "badges": badges,
         "latest_report": reports[0] if reports else None,
         "reports": reports,
         "streak": streak,

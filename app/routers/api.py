@@ -154,8 +154,6 @@ def _user_profile(user: User, settings: Any = None) -> dict[str, Any]:
         "level_label": LEVEL_LABELS.get(user.level, user.level),
         "native_language": user.native_language or "english",
         "native_language_label": native_ai.label_for(user.native_language),
-        "gems": user.gems or 0,
-        "badges": [str(b) for b in (user.badges or [])],
         "voice_replies": bool(user.voice_replies),
         "quiet": bool((user.context or {}).get("quiet")),
         "lesson_time": user.lesson_time,

@@ -124,8 +124,6 @@ export default function ProgressView({ profile, toast }) {
   const visibleVocab = showAllVocab ? vocabItems : vocabItems.slice(0, VOCAB_PREVIEW);
   const accuracy = summary.total ? Math.round(summary.accuracy) : null;
   const today = data.today;
-  const badges = data.badges || [];
-  const ownedBadges = badges.filter((b) => b.earned);
   const report = data.latest_report || (data.reports && data.reports[0]) || null;
 
   const statusWord = (c) => {
@@ -141,13 +139,12 @@ export default function ProgressView({ profile, toast }) {
         <div>
           <h1 className="view-title">Progress</h1>
           <p className="view-sub">
-            Four weeks of practice at a glance, gems and badges you&rsquo;ve collected, your latest speaking report, and the red-pen corrections still waiting for you.
+            Four weeks of practice at a glance, your latest speaking report, and the red-pen corrections still waiting for you.
           </p>
         </div>
         <div className="view-actions">
           <span className="chip chip-rule">{data.level_label}</span>
           <span className="chip" title="Language for quick explanations and translation practice">🌐 {data.native_language_label || 'English'}</span>
-          <span className="chip chip-hi" title="Gems earned from lessons and roleplay">💎 {data.gems ?? 0} gems</span>
           {data.next_topic && data.today_status !== 'completed' && (
             <span className="chip">Up next: {data.next_topic}</span>
           )}
@@ -236,50 +233,13 @@ export default function ProgressView({ profile, toast }) {
         </section>
       </div>
 
-      <section className="block" aria-label="Gems and badges">
-        <div className="section-head">
-          <h2 className="section-title">Gems &amp; badges</h2>
-          <span className="section-note">
-            {ownedBadges.length} of {badges.length} badges earned · {data.gems ?? 0} gems
-          </span>
-        </div>
-        <div className="gem-banner">
-          <div className="gem-total">
-            <span className="gem-icon" aria-hidden="true">💎</span>
-            <div>
-              <div className="gem-num">{data.gems ?? 0}</div>
-              <div className="gem-cap">gems collected</div>
-            </div>
-          </div>
-          <p className="gem-how">
-            Earn <strong>+2 gems</strong> for every correct answer, <strong>+5</strong> for finishing a daily lesson
-            (<strong>+3</strong> more for a perfect round), <strong>+3</strong> for a mistake review, and{' '}
-            <strong>+3</strong> per on-topic roleplay reply (<strong>+5</strong> for finishing a conversation).
-          </p>
-        </div>
-        <div className="badge-grid">
-          {badges.map((b) => (
-            <article key={b.id} className={`badge-card ${b.earned ? 'is-earned' : 'is-locked'}`.trim()}>
-              <span className="badge-icon" aria-hidden="true">{b.icon}</span>
-              <div className="badge-main">
-                <div className="badge-label">{b.label}</div>
-                <div className="badge-desc">{b.description}</div>
-              </div>
-              <span className={`badge-state ${b.earned ? 'is-on' : ''}`.trim()}>
-                {b.earned ? 'Earned' : 'Locked'}
-              </span>
-            </article>
-          ))}
-        </div>
-      </section>
-
       <section className="block" aria-label="Latest speaking report">
         <div className="section-head">
           <h2 className="section-title">Latest speaking report</h2>
           <span className="section-note">
             {report
               ? `${report.date ? keyToLabel(report.date) : ''}${report.topic ? ` · ${report.topic}` : ''}`
-              : 'Finish a lesson to unlock it'}
+              : 'Complete a lesson to see it'}
           </span>
         </div>
         {report ? (

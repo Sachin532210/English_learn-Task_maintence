@@ -622,7 +622,7 @@ class Brain:
             "• _roleplay_ — a real-life conversation (café, interview, doctor, hotel…)\n"
             "• _report_ — your speaking report: fluency, grammar and vocabulary scores\n"
             "• _review_ — drill your past mistakes\n"
-            "• _progress_ — streak, gems, badges and words to revise\n"
+            "• _progress_ — streak, scores and words to revise\n"
             "• Or just chat with me in English — I'll gently correct slips and explain why.\n"
             "• _Thanglish is fine too_ — I'll understand it and reply in English.\n\n"
             "*Money*\n"

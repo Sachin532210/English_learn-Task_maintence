@@ -84,7 +84,7 @@ async def test_health_root_and_state(client):
     assert profile["name"] is None and profile["display_name"] == "there"
     assert profile["level"] == "intermediate" and profile["level_label"] == "Intermediate (B1–B2)"
     assert profile["native_language"] == "english" and profile["native_language_label"] == "English"
-    assert profile["gems"] == 0 and profile["badges"] == []
+    assert "gems" not in profile and "badges" not in profile
     assert profile["voice_replies"] is False
     assert profile["lesson_time"] == "07:30" and profile["lesson_time_label"] == "7:30 am"
     assert profile["summary_time"] == "21:00" and profile["summary_time_label"] == "9:00 pm"
@@ -271,7 +271,7 @@ async def test_overview_and_lesson_progress(client, db):
     assert "🎉 *Today's lesson is complete!*" in final
     assert f"*{topic}*" in final
     assert "Score: *99%* · 7/7 correct" in final
-    assert "💎 Gems earned: *+22* · total 22" in final
+    assert "💎" not in final and "badge" not in final.lower()
     assert "Say *report* to see your speaking report." in final
 
     # ── Completed ──
@@ -291,13 +291,13 @@ async def test_overview_and_lesson_progress(client, db):
     assert set(report["strengths"]) and set(report["focus"]) and set(report["next_steps"])
     assert ov["profile"]["streak"] == 1 and ov["profile"]["lessons_completed"] == 1
     assert ov["profile"]["last_lesson_date"] == today.isoformat()
-    assert ov["profile"]["gems"] == 22
-    assert set(ov["profile"]["badges"]) == {"first_lesson", "perfect_lesson"}
+    assert "gems" not in ov["profile"] and "badges" not in ov["profile"]
     assert f"✅ Lesson complete — *99%* on “{topic}”" in ov["summary_text"]
 
     prog = (await client.get("/api/progress")).json()
-    assert prog["gems"] == 22 and prog["latest_report"]["score"] == 99
-    assert len(prog["reports"]) == 1 and len(prog["badges"]) == 10
+    assert "gems" not in prog and "badges" not in prog
+    assert prog["latest_report"]["score"] == 99
+    assert len(prog["reports"]) == 1
 
 
 # ── Expenses ───────────────────────────────────────────────────────────
@@ -603,8 +603,8 @@ async def test_progress_api(client, db, brain):
         "grammar", "jumble", "translate", "vocab", "fix", "sentence", "speak",
     ]
     assert all(k["total"] == 0 and k["correct"] == 0 and k["accuracy"] == 0.0 and k["label"] for k in s["skills"])
-    assert prog["gems"] == 0 and prog["native_language"] == "english"
-    assert len(prog["badges"]) == 10 and all(b["earned"] is False for b in prog["badges"])
+    assert prog["native_language"] == "english"
+    assert "gems" not in prog and "badges" not in prog
     assert prog["latest_report"] is None and prog["reports"] == []
     assert prog["trend"] == []
 

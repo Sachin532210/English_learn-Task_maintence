@@ -551,7 +551,6 @@ async def test_progress_summary_and_settings_commands(db, brain, user_factory):
         "*Level:* Intermediate (B1–B2)\n"
         "🔥 *Streak:* 0 days (best 0)\n"
         "🎓 Lessons completed: *0*\n"
-        "💎 Gems: *0* · 🏅 Badges: *0/10*\n"
         "🌐 Explanations in: English\n\n"
         "📕 Open mistakes: *0* · resolved: 0\n"
         "🗂️ Words in your bank: *0*\n\n"

@@ -1,9 +1,9 @@
 """Supernova / SuperFluency parity features.
 
 Covers the word-order (jumble) and translation steps, the SRS review ladder,
-gems and badges (incl. the perfect-lesson rule), speaking reports and the
-``report`` command, guided roleplay conversations (including Thanglish turns),
-and native-language onboarding / translation banks / dashboard settings.
+speaking reports and the ``report`` command, guided roleplay conversations
+(including Thanglish turns), and native-language onboarding / translation
+banks / dashboard settings.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 
 from app.ai import native as native_ai
 from app.ai import scenarios as scenario_bank
-from app.ai.curriculum import all_vocab, get_lesson
+from app.ai.curriculum import get_lesson
 from app.models import Expense, Mistake, Plan, PlanItem, VocabItem
 from app.services import english as en
 from app.services import roleplay as rp
@@ -190,10 +190,10 @@ async def test_srs_ladder_climbs_all_rungs_and_resets(db, user_factory):
     assert item.interval_days == 1 and item.due_on == day + timedelta(days=1)
 
 
-# ── Lesson flow: jumble, translate, gems, badges, report ──────────────
+# ── Lesson flow: jumble, translate, report ────────────────────────────
 
 
-async def test_superfluency_lesson_flow_jumble_translate_gems_badges(db, brain, user_factory):
+async def test_superfluency_lesson_flow_jumble_translate_report(db, brain, user_factory):
     user = await user_factory(name="Tester")
     today = local_today(TZ)
     topic = en.next_topic("intermediate", 0)
@@ -235,7 +235,7 @@ async def test_superfluency_lesson_flow_jumble_translate_gems_badges(db, brain, 
     await say(db, brain, user, "skip")  # skip the translate question
     res = await say(db, brain, user, "pause")
 
-    # The perfect path (fresh user) earns the perfect bonus and both badges.
+    # A fresh user also completes the perfect path.
     user2 = await user_factory(wa_id="919000000222", name="Perfect")
     res = await say(db, brain, user2, "start lesson")
     assert res.intent == "start_lesson"
@@ -293,15 +293,12 @@ async def test_superfluency_lesson_flow_jumble_translate_gems_badges(db, brain, 
     assert "✅ Write a sentence 1/1" in final
     assert "✅ Speak 1/1" in final
     assert "🔥 Streak: *1 day*" in final
-    assert "💎 Gems earned: *+22* · total 22" in final
-    assert "🏅 *New badge unlocked:* 🌱 First step — Complete your first daily lesson" in final
-    assert "🏅 *New badge unlocked:* ⭐ Perfect round — Get every question right in a daily lesson" in final
+    assert "💎" not in final and "badge" not in final.lower()
     assert "🗣️ Say *report* to see your speaking report." in final
     assert f"Next up: *{en.next_topic('intermediate', 1)}*" in final
 
     await db.refresh(user2)
-    assert user2.gems == 22
-    assert set(user2.badges) == {"first_lesson", "perfect_lesson"}
+    assert not hasattr(user2, "gems") and not hasattr(user2, "badges")
 
     await db.refresh(plan)
     report = plan.report
@@ -316,57 +313,29 @@ async def test_superfluency_lesson_flow_jumble_translate_gems_badges(db, brain, 
     )
 
 
-async def test_perfect_badge_requires_no_skips_and_wrong_lowers_gems(db, user_factory):
-    # Wrong grammar answer: score 84.3 → first_lesson only, 17 gems.
+async def test_skipped_and_wrong_lessons_still_save_report_without_rewards(db, user_factory):
+    # Wrong grammar answer: score 84.3, no gamification rewards attached.
     wrong_user = await user_factory(wa_id="919000000301", name="Wrong")
-    plan, _ = await walk_plan(db, wrong_user, D1, wrong_kinds=("grammar",))
+    plan, last = await walk_plan(db, wrong_user, D1, wrong_kinds=("grammar",))
     assert plan.score == 84.3
-    assert wrong_user.gems == 17  # 6 correct × 2 + 5 lesson bonus (no perfect bonus)
-    assert wrong_user.badges == ["first_lesson"]
+    assert "💎" not in last.reply and "badge" not in last.reply.lower()
 
-    # Skip the first question: 6/6 correct, still no perfect badge or bonus.
+    # Skip the first question: 6/6 correct, report still reflects the skipped item.
     skip_user = await user_factory(wa_id="919000000302", name="Skipper")
     plan = await en.ensure_daily_plan(db, skip_user, D1)
     first, _ = await en.start_plan(db, skip_user, plan)
     await en.skip_current(db, skip_user, plan)
     guard = 0
+    last = None
     while plan.awaiting_item_id and guard < 12:
         guard += 1
         item = await en.get_item(db, plan.awaiting_item_id)
-        res = await en.submit_answer(db, skip_user, plan, item, right_answer(item), llm=None, today=D1)
-        if res.plan_completed:
+        last = await en.submit_answer(db, skip_user, plan, item, right_answer(item), llm=None, today=D1)
+        if last.plan_completed:
             break
     assert plan.status == "completed" and plan.score == 98.3
-    assert skip_user.gems == 17  # no +3 perfect bonus when something was skipped
-    assert skip_user.badges == ["first_lesson"]
+    assert last is not None and "💎" not in last.reply and "badge" not in last.reply.lower()
     assert plan.report["items_done"] == 6 and plan.report["items_total"] == 7
-
-
-async def test_award_badges_covers_the_whole_badge_grid(db, user_factory):
-    user = await user_factory(name="Collector")
-    user.lessons_completed = 10
-    user.streak = 7
-    user.longest_streak = 7
-    user.context = {"roleplay_completed": 5}
-
-    for w in all_vocab()[:10]:
-        await en.add_vocab_word(db, user.id, word=w["word"], meaning=w["meaning"], example=w["example"], due_on=D1)
-    for i in range(5):
-        m = await en.record_mistake(
-            db, user.id, original=f"she go{i}", corrected=f"she goes{i}", explanation="Use -s with she.", source="chat"
-        )
-        m.status = "resolved"
-    await db.flush()
-
-    new = await en.award_badges(db, user)
-    gained = {b["id"] for b in new}
-    assert gained == {
-        "first_lesson", "lesson_10", "streak_3", "streak_7", "words_10", "roleplay_5", "mistake_fixer",
-    }
-    assert all(set(b) == {"id", "label", "icon", "description"} for b in new)
-    assert "perfect_lesson" not in gained and "streak_30" not in gained and "words_50" not in gained
-    assert set(user.badges) == gained
-    assert await en.award_badges(db, user) == []  # never granted twice
 
 
 # ── Roleplay ───────────────────────────────────────────────────────────
@@ -380,7 +349,7 @@ CAFE_TURNS = [
 ]
 
 
-async def test_roleplay_complete_flow_gems_badge_and_next_pick(db, brain, user_factory):
+async def test_roleplay_complete_flow_and_next_pick(db, brain, user_factory):
     user = await user_factory(name="Chatter")
     user.context = {"roleplay_completed": 4}
     await db.flush()
@@ -415,7 +384,7 @@ async def test_roleplay_complete_flow_gems_badge_and_next_pick(db, brain, user_f
         assert res.intent == "roleplay"
         replies.append(res.replies[0])
         assert res.replies[0].startswith("✅ *Nice!*")
-        assert "💎 +3 gems" in res.replies[0]
+        assert "💎" not in res.replies[0]
 
     # Each turn advances the scripted partner reply.
     assert "*Barista:* Great choice! Would you like anything to eat with that?" in replies[0]
@@ -425,24 +394,20 @@ async def test_roleplay_complete_flow_gems_badge_and_next_pick(db, brain, user_f
     final = replies[3]
     assert "🎭 *Roleplay complete — Ordering at a café*" in final
     assert "*Score:* 100% · 4/4 turns · 4 on-topic replies" in final
-    assert "💎 +5 gems bonus · total 17" in final
     assert "Your order is ready at the counter. Enjoy!" in final
     assert "🌟 Excellent — that sounded natural!" in final
     assert "Say *roleplay* for another scenario, or *report* for your lesson speaking report." in final
-    assert "🏅 *New badge unlocked:* 🎭 Conversation pro — Finish 5 roleplay conversations" in final
+    assert "💎" not in final and "badge" not in final.lower()
 
     assert rp.current_state(user) is None
     assert user.context["roleplay_completed"] == 5
-    assert user.gems == 17
-    assert "roleplay_5" in user.badges
     assert rp.overview(user) == {"active": False, "completed": 5, "scenarios": 10}
     assert (await db.execute(select(func.count(Mistake.id)).where(Mistake.user_id == user.id))).scalar() == 0
 
-    # The progress command shows gems, the owned badge and the report/roleplay hint.
+    # The progress command shows no gems/badges, just the report/roleplay hint.
     res = await say(db, brain, user, "progress")
     assert res.intent == "progress"
-    assert "💎 Gems: *17* · 🏅 Badges: *1/10*" in res.replies[0]
-    assert "🏅 🎭 Conversation pro" in res.replies[0]
+    assert "💎" not in res.replies[0] and "Badges:" not in res.replies[0]
     assert "Say *report* for your speaking report or *roleplay* to practise a conversation." in res.replies[0]
 
     # The next bare *roleplay* moves on to the scenario after the completed count.
@@ -487,16 +452,15 @@ async def test_roleplay_hint_short_offtopic_grammar_slip_and_end(db, brain, user
     assert res.replies[0].startswith("🤔 Give me a full sentence — even three or four words is enough.\n💡 *Hint:*")
     assert rp.current_state(user)["turn"] == 0
 
-    # Off-topic reply → gentle nudge with the hint, no gems, still advances.
+    # Off-topic reply → gentle nudge with the hint, still advances.
     res = await say(db, brain, user, "The weather is really nice today.")
     assert res.intent == "roleplay"
     assert res.replies[0].startswith("🤔 *Keep going!*\n_Try working in:_")
     assert "*Barista:* Great choice! Would you like anything to eat with that?" in res.replies[0]
     assert "💎" not in res.replies[0]
-    assert user.gems == 0
     assert rp.current_state(user)["turn"] == 1
 
-    # On-topic reply with a grammar slip → corrected, recorded to the notebook, +3 gems.
+    # On-topic reply with a grammar slip → corrected and recorded to the notebook.
     # (Turn 2 is the snack question: "cake" keeps the turn on topic.)
     res = await say(db, brain, user, "She have a cake and I want it now.")
     assert res.intent == "roleplay"
@@ -504,26 +468,24 @@ async def test_roleplay_hint_short_offtopic_grammar_slip_and_end(db, brain, user
         "👍 *Good reply!*\n\n✏️ *Quick fix*\n• _She have_ → *She has*\n"
     )
     assert "*Barista:* Sure! What size would you like, and is it for here or takeaway?" in res.replies[0]
-    assert "💎 +3 gems" in res.replies[0]
-    assert user.gems == 3
+    assert "💎" not in res.replies[0]
     slipped = (await db.execute(select(Mistake).where(Mistake.user_id == user.id))).scalars().all()
     assert len(slipped) == 1
     assert (slipped[0].original, slipped[0].corrected, slipped[0].source) == ("She have", "She has", "roleplay")
 
-    # End early: scored on what was completed, no completion bonus, no badge.
+    # End early: scored on what was completed, no completion state change.
     res = await say(db, brain, user, "end roleplay")
     assert res.intent == "roleplay"
     end = res.replies[0]
     assert end.startswith("🎭 *Roleplay ended — Ordering at a café*")
     # Off-topic turn scored 0.5, the corrected turn 0.7 → 60% average.
     assert "*Score:* 60% · 2/4 turns · 1 on-topic reply" in end
-    assert "💎 Gems total: 3" in end
+    assert "💎" not in end
     assert "Your order is ready at the counter. Enjoy!" in end
     assert "👍 Good job — a little more detail next time and you'll shine." in end
     assert "Roleplay complete" not in end
     assert rp.current_state(user) is None
     assert user.context.get("roleplay_completed", 0) == 0
-    assert user.gems == 3
 
 
 async def test_roleplay_thanglish_turn_is_matched_but_not_graded(db, brain, user_factory):
@@ -537,16 +499,15 @@ async def test_roleplay_thanglish_turn_is_matched_but_not_graded(db, brain, user
     assert res.intent == "roleplay"
     assert res.replies[0].startswith("✅ *Nice!*")
     assert "*Barista:* Great choice! Would you like anything to eat with that?" in res.replies[0]
-    assert "💎 +3 gems" in res.replies[0]
+    assert "💎" not in res.replies[0]
     assert (await db.execute(select(func.count(Mistake.id)).where(Mistake.user_id == user.id))).scalar() == 0
-    assert user.gems == 3
     state = rp.current_state(user)
     assert state["turn"] == 1 and state["matched"] == 1
     # 4 Thanglish words → no "fuller answer" bonus, clean (*not graded*) 0.3.
     assert state["scores"] == [0.8]
 
     res = await say(db, brain, user, "end roleplay")
-    assert "💎 Gems total: 3" in res.replies[0]
+    assert "💎" not in res.replies[0]
     assert rp.current_state(user) is None
 
 
@@ -594,12 +555,11 @@ async def test_report_command_and_progress_with_report(db, brain, user_factory):
     assert res.intent == "summary"
     assert res.replies[0].startswith("🌙 *Your day, wrapped* · ")
 
-    # Progress text gains gems/badges, owned badges, native language and the new hint.
+    # Progress text uses the saved report and native language, with no gems/badges.
     res = await say(db, brain, user, "progress")
     assert res.intent == "progress"
     text = res.replies[0]
-    assert "💎 Gems: *22* · 🏅 Badges: *2/10*" in text
-    assert "🏅 🌱 First step ⭐ Perfect round" in text
+    assert "💎" not in text and "Badges:" not in text
     assert "🌐 Explanations in: English" in text
     assert "*Recent lessons*" in text and "*Skill accuracy*" in text
     assert "• Word order — *100%* (1/1)" in text and "• Translate — *100%* (1/1)" in text
@@ -722,13 +682,13 @@ async def test_api_native_language_and_roleplay_overview(client):
 
     r = await client.post("/api/chat/send", json={"text": "I would like a cappuccino, please."})
     assert r.status_code == 200 and r.json()["intent"] == "roleplay"
-    assert "💎 +3 gems" in r.json()["replies"][0]
+    assert "💎" not in r.json()["replies"][0]
     ov = (await client.get("/api/overview")).json()
-    assert ov["roleplay"]["turn"] == 2 and ov["profile"]["gems"] == 3
+    assert ov["roleplay"]["turn"] == 2 and "gems" not in ov["profile"]
 
     r = await client.post("/api/chat/send", json={"text": "end roleplay"})
     assert r.status_code == 200 and r.json()["intent"] == "roleplay"
     assert r.json()["replies"][0].startswith("🎭 *Roleplay ended — Ordering at a café*")
     ov = (await client.get("/api/overview")).json()
     assert ov["roleplay"] == {"active": False, "completed": 0, "scenarios": 10}
-    assert ov["profile"]["gems"] == 3
+    assert "gems" not in ov["profile"] and "badges" not in ov["profile"]

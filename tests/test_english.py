@@ -184,11 +184,9 @@ async def test_complete_daily_lesson_updates_score_streak_vocab(db, user_factory
     assert "Streak: *1 day*" in reply
     assert "Next up:" in reply
     assert plan.topic in reply
-    # gems: 7 correct × 2 + 5 lesson bonus + 3 perfect bonus = 22
-    assert user.gems == 22
-    assert "💎 Gems earned: *+22* · total 22" in reply
-    assert "New badge unlocked" in reply and "First step" in reply and "Perfect round" in reply
-    assert set(user.badges) == {"first_lesson", "perfect_lesson"}
+    # no gems/badges gamification is attached to lesson completion
+    assert "💎" not in reply and "badge" not in reply.lower()
+    assert not hasattr(user, "gems") and not hasattr(user, "badges")
 
     # the speaking report is saved on the plan
     assert plan.report is not None
@@ -244,9 +242,7 @@ async def test_wrong_choice_lowers_plan_score(db, user_factory):
     assert user.streak == 1 and user.lessons_completed == 1
     assert "Score: *84%* · 6/7 correct" in last.reply
     assert "🟡 Grammar 1/2" in last.reply
-    # 6 correct × 2 + 5 bonus (no perfect bonus) = 17
-    assert user.gems == 17
-    assert user.badges == ["first_lesson"]
+    assert "💎" not in last.reply and "badge" not in last.reply.lower()
 
     items = await en.get_plan_items(db, plan.id)
     wrong_item = items[0]
@@ -729,14 +725,8 @@ async def test_progress_overview_stats_calendar_and_lapsed_streak(db, user_facto
     assert skills["jumble"]["label"] == "Word order"
     assert skills["translate"]["label"] == "Translate"
 
-    # gems & badges
-    assert ov["gems"] == 22 + (8 * 2 + 5)  # 43
     assert ov["native_language"] == "english" and ov["native_language_label"] == "English"
-    badge_map = {b["id"]: b for b in ov["badges"]}
-    assert len(ov["badges"]) == 10
-    assert badge_map["first_lesson"]["earned"] is True
-    assert badge_map["perfect_lesson"]["earned"] is True
-    assert badge_map["streak_3"]["earned"] is False
+    assert "gems" not in ov and "badges" not in ov
     assert ov["latest_report"]["topic"] == plan2.topic
     assert len(ov["reports"]) == 2
 
@@ -777,7 +767,7 @@ async def test_progress_overview_stats_calendar_and_lapsed_streak(db, user_facto
     assert "Grammar — *75%* (3/4)" in text
     assert "Word order — *100%* (2/2)" in text
     assert "Translate — *100%* (2/2)" in text
-    assert "💎 Gems: *43* · 🏅 Badges: *2/10*" in text
+    assert "💎" not in text and "Badges:" not in text
     assert "🌐 Explanations in: English" in text
     assert "start lesson" in text
 

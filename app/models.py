@@ -65,9 +65,6 @@ class User(Base):
     longest_streak: Mapped[int] = mapped_column(Integer, default=0)
     last_lesson_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     lessons_completed: Mapped[int] = mapped_column(Integer, default=0)
-    # SuperFluency gamification: gems earned for practice, badge ids in earn order.
-    gems: Mapped[int] = mapped_column(Integer, default=0)
-    badges: Mapped[list] = mapped_column(JSON, default=list)
 
     context: Mapped[dict] = mapped_column(JSON, default=dict)
 

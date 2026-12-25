@@ -158,7 +158,6 @@ export default function TodayView({ appState, profile, onProfile, navigate, toas
           </p>
         </div>
         <div className="view-actions">
-          <span className="chip chip-rule" title="Gems earned from lessons and roleplay">💎 {profile.gems ?? 0} gems</span>
           <span className="chip" title="Language used for quick explanations and translation practice">
             🌐 {profile.native_language_label || 'English'}
           </span>
@@ -259,7 +258,6 @@ export default function TodayView({ appState, profile, onProfile, navigate, toas
                     </li>
                   )}
                   <li><span className="ok"><Icon name="check" size={18} /></span> {streakLabel} streak</li>
-                  <li><span className="ok"><Icon name="check" size={18} /></span> 💎 {profile.gems ?? 0} gems in your jar</li>
                   <li><span className="todo"><Icon name="cal" size={18} /></span> Tomorrow: {lesson.next_topic}</li>
                 </ul>
               </>
@@ -477,7 +475,7 @@ export default function TodayView({ appState, profile, onProfile, navigate, toas
           <p className="rp-desc">
             {rp.active
               ? `Continue in the chat — answer ${rp.partner} in English. Say "hint" if you get stuck, or "end roleplay" to stop.`
-              : `${rp.completed || 0} of ${rp.scenarios || 10} scenarios completed · café, shopping, job interview, doctor, hotel, airport and more. +3 gems per on-topic reply.`}
+              : `${rp.completed || 0} of ${rp.scenarios || 10} scenarios completed · café, shopping, job interview, doctor, hotel, airport and more.`}
           </p>
         </div>
         <div className="rp-actions">
