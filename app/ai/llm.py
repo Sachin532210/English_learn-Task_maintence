@@ -1,11 +1,14 @@
 """Thin async client for any OpenAI-compatible API (chat, JSON mode, STT, TTS).
 
+Google Gemini works through its OpenAI-compatible chat endpoint, and uses
+Gemini's native audio input / TTS endpoints for voice notes and spoken replies.
 When no API key is configured the client reports ``enabled = False`` and every
 call returns ``None``; callers fall back to the built-in rule-based engine.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -17,6 +20,22 @@ import httpx
 from app.config import Settings
 
 log = logging.getLogger("saish.llm")
+
+_GEMINI_HOST = "generativelanguage.googleapis.com"
+_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+_GEMINI_TTS_VOICE = "Kore"
+_GEMINI_VOICES = {
+    "zephyr": "Zephyr", "puck": "Puck", "charon": "Charon", "kore": "Kore",
+    "fenrir": "Fenrir", "leda": "Leda", "orus": "Orus", "aoede": "Aoede",
+    "callirrhoe": "Callirrhoe", "autonoe": "Autonoe", "enceladus": "Enceladus",
+    "iapetus": "Iapetus", "umbriel": "Umbriel", "algieba": "Algieba",
+    "despina": "Despina", "erinome": "Erinome", "algenib": "Algenib",
+    "rasalgethi": "Rasalgethi", "laomedeia": "Laomedeia", "achernar": "Achernar",
+    "alnilam": "Alnilam", "schedar": "Schedar", "gacrux": "Gacrux",
+    "pulcherrima": "Pulcherrima", "achird": "Achird",
+    "zubenelgenubi": "Zubenelgenubi", "vindemiatrix": "Vindemiatrix",
+    "sadachbia": "Sadachbia", "sadaltager": "Sadaltager", "sulafat": "Sulafat",
+}
 
 # Status codes that mean "stop calling this endpoint for a while": the AI
 # provider is out of quota, the key is rejected, or the service is struggling.
@@ -38,6 +57,35 @@ class LLMClient:
     @property
     def enabled(self) -> bool:
         return bool(self.settings.llm_enabled)
+
+    @property
+    def is_gemini(self) -> bool:
+        return _GEMINI_HOST in self.base_url.lower()
+
+    def _gemini_api_base(self) -> str:
+        """Native Gemini API root, e.g. https://generativelanguage.googleapis.com/v1beta."""
+        base = self.base_url.rstrip("/")
+        if base.endswith("/openai"):
+            base = base[: -len("/openai")]
+        return base
+
+    def _gemini_stt_model(self) -> str:
+        configured = (self.settings.stt_model or "").strip()
+        # OpenAI's whisper model names don't exist on Gemini; transcribe with the chat model.
+        if not configured or "whisper" in configured.lower() or configured.lower().endswith("transcribe"):
+            return self.model
+        return configured
+
+    def _gemini_tts_model(self) -> str:
+        configured = (self.settings.tts_model or "").strip()
+        low = configured.lower()
+        if not configured or low in {"tts-1", "tts-1-hd", "gpt-4o-mini-tts"} or low.startswith("gpt-"):
+            return _GEMINI_TTS_MODEL
+        return configured
+
+    def _gemini_voice(self) -> str:
+        configured = (self.settings.tts_voice or "").strip()
+        return _GEMINI_VOICES.get(configured.lower(), _GEMINI_TTS_VOICE)
 
     def _cooling(self, endpoint: str) -> bool:
         return self._cooldown_until.get(endpoint, 0.0) > time.monotonic()
@@ -146,6 +194,8 @@ class LLMClient:
     async def transcribe(self, audio: bytes, filename: str, mime: str) -> str | None:
         if not self.stt_available:
             return None
+        if self.is_gemini:
+            return await self._gemini_transcribe(audio, filename, mime)
         try:
             async with httpx.AsyncClient(timeout=max(self.timeout, 45.0)) as client:
                 resp = await client.post(
@@ -163,9 +213,58 @@ class LLMClient:
             log.warning("STT failed: %s", exc)
             return None
 
+    async def _gemini_transcribe(self, audio: bytes, filename: str, mime: str) -> str | None:
+        """Gemini accepts audio in chat completions; convert WhatsApp OGG to WAV first."""
+        from app.ai.speech import convert_to_wav
+
+        suffix = "." + filename.rsplit(".", 1)[-1] if "." in filename else ".ogg"
+        wav = await convert_to_wav(audio, suffix=suffix)
+        if not wav:
+            log.warning("STT failed: could not convert audio to WAV for Gemini")
+            return None
+        payload: dict[str, Any] = {
+            "model": self._gemini_stt_model(),
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Transcribe this audio message verbatim. Return only the transcript text, "
+                                "with no notes, labels or extra commentary.",
+                    },
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": base64.b64encode(wav).decode("ascii"),
+                            "format": "wav",
+                        },
+                    },
+                ],
+            }],
+            "temperature": 0,
+            "max_tokens": 800,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=max(self.timeout, 60.0)) as client:
+                resp = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=self._headers(),
+                    json=payload,
+                )
+                self._note_response("stt", resp)
+                resp.raise_for_status()
+                data = resp.json()
+                text = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                return text or None
+        except Exception as exc:  # noqa: BLE001
+            log.warning("STT failed: %s", exc)
+            return None
+
     async def synthesize(self, text: str) -> bytes | None:
         if not self.tts_available or not text.strip():
             return None
+        if self.is_gemini:
+            return await self._gemini_synthesize(text)
         try:
             async with httpx.AsyncClient(timeout=max(self.timeout, 45.0)) as client:
                 resp = await client.post(
@@ -183,6 +282,54 @@ class LLMClient:
                 if not resp.content:
                     return None
                 return resp.content
+        except Exception as exc:  # noqa: BLE001
+            log.warning("TTS failed: %s", exc)
+            return None
+
+    async def _gemini_synthesize(self, text: str) -> bytes | None:
+        """Gemini native TTS; returns MP3 bytes for the dashboard / WhatsApp conversion."""
+        from app.ai.speech import convert_to_mp3
+
+        model = self._gemini_tts_model()
+        url = f"{self._gemini_api_base()}/models/{model}:generateContent"
+        payload: dict[str, Any] = {
+            "contents": [{"parts": [{"text": text[:3900]}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {"voiceName": self._gemini_voice()},
+                    },
+                },
+            },
+        }
+        try:
+            async with httpx.AsyncClient(timeout=max(self.timeout, 60.0)) as client:
+                resp = await client.post(
+                    url,
+                    headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"},
+                    json=payload,
+                )
+                self._note_response("tts", resp)
+                resp.raise_for_status()
+                data = resp.json()
+                candidates = data.get("candidates") or []
+                parts = (((candidates[0] if candidates else {}).get("content") or {}).get("parts") or [])
+                inline = (parts[0].get("inlineData") or parts[0].get("inline_data")) if parts else None
+                if not isinstance(inline, dict):
+                    log.warning("TTS failed: Gemini returned no audio")
+                    return None
+                raw = inline.get("data")
+                mime = inline.get("mimeType") or inline.get("mime_type") or "audio/wav"
+                if not raw:
+                    log.warning("TTS failed: Gemini returned empty audio")
+                    return None
+                audio = base64.b64decode(raw)
+                mp3 = await convert_to_mp3(audio, mime=mime)
+                if not mp3:
+                    log.warning("TTS failed: could not convert Gemini audio to MP3")
+                    return None
+                return mp3
         except Exception as exc:  # noqa: BLE001
             log.warning("TTS failed: %s", exc)
             return None

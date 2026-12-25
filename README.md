@@ -193,14 +193,14 @@ required for demo mode.
 | `WHATSAPP_API_VERSION` | `v21.0` | Graph API version |
 | `WHATSAPP_REMINDER_TEMPLATE` | *(empty)* | Approved template name for proactive messages outside the 24-hour window |
 | `WHATSAPP_TEMPLATE_LANG` | `en` | Template language code |
-| `LLM_API_KEY` | *(empty)* | Key for any OpenAI-compatible API — **enables LLM tutoring, STT and TTS** |
-| `LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible endpoint |
-| `LLM_MODEL` | `gpt-4o-mini` | Chat model for fallback parsing / grading |
+| `LLM_API_KEY` | *(empty)* | Provider key (OpenAI or Gemini) — **enables LLM tutoring, STT and TTS** |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible endpoint (Gemini: `https://generativelanguage.googleapis.com/v1beta/openai`) |
+| `LLM_MODEL` | `gpt-4o-mini` | Chat model for fallback parsing / grading (Gemini: `gemini-2.5-flash`) |
 | `LLM_TIMEOUT` | `20` | Seconds per LLM request |
 | `ENABLE_LLM` | `true` | Master switch; `false` forces demo mode even with a key |
-| `STT_MODEL` | `whisper-1` | Speech-to-text model |
-| `TTS_MODEL` | `gpt-4o-mini-tts` | Text-to-speech model |
-| `TTS_VOICE` | `nova` | TTS voice |
+| `STT_MODEL` | `whisper-1` | Speech-to-text model (Gemini uses its chat model for audio input) |
+| `TTS_MODEL` | `gpt-4o-mini-tts` | Text-to-speech model (Gemini: `gemini-3.8-flash-lite-tts`) |
+| `TTS_VOICE` | `nova` | TTS voice (Gemini names like `Kore`, `Puck`) |
 | `TTS_ENABLED` | `true` | Set `false` to keep text-only replies |
 | `SCHEDULER_ENABLED` | `true` | Background reminders / lesson drops / summaries |
 | `SCHEDULER_INTERVAL` | `20` | Scheduler tick in seconds (minimum 5) |
@@ -288,9 +288,20 @@ changing the admin's session), `POST /api/auth/logout`.
 
 ## Going live
 
-### 1. AI + voice (OpenAI or any compatible API)
+### 1. AI + voice (Gemini, OpenAI or any compatible API)
 
-Set in `.env` and restart:
+**Google Gemini** (chat + voice notes + spoken replies):
+
+```dotenv
+LLM_API_KEY=AIza...                              # Google AI Studio API key
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+LLM_MODEL=gemini-2.5-flash
+STT_MODEL=gemini-2.5-flash                       # Gemini transcribes audio via chat
+TTS_MODEL=gemini-3.8-flash-lite-tts
+TTS_VOICE=Kore
+```
+
+**OpenAI / other OpenAI-compatible APIs**:
 
 ```dotenv
 LLM_API_KEY=sk-...
@@ -301,11 +312,15 @@ TTS_MODEL=gpt-4o-mini-tts
 TTS_VOICE=nova
 ```
 
-- Deterministic rule-based parsers always run first; the LLM is the fallback for free-form
-  sentences and for grading open answers / conversation, keeping replies fast and predictable.
-- **Voice notes** use the `/audio/transcriptions` endpoint (Whisper-compatible).
-- **Voice replies** use `/audio/speech` (mp3) and are converted to **OGG/Opus** so WhatsApp
-  shows them as voice notes — `ffmpeg` must be on `PATH`.
+Set in `.env` and restart. Deterministic rule-based parsers always run first; the LLM is the
+fallback for free-form sentences and for grading open answers / conversation, keeping replies
+fast and predictable.
+
+- **Gemini voice notes** are converted to WAV with `ffmpeg` and transcribed through Gemini's
+  audio input; **Gemini voice replies** use Gemini's native TTS and are converted to MP3/OGG.
+- **OpenAI voice notes** use `/audio/transcriptions` (Whisper-compatible); **voice replies**
+  use `/audio/speech` (mp3). All replies are converted to **OGG/Opus** so WhatsApp shows them as
+  voice notes — `ffmpeg` must be on `PATH`.
 - No key? SAISH still works fully in demo mode.
 
 ### 2. WhatsApp Cloud API
@@ -471,13 +486,14 @@ $env:PYTHONIOENCODING="utf-8"
 python -m pytest -q
 ```
 
-Last full run: **477 passed** (~61 s).
+Last full run: **481 passed** (~60 s).
 
 | File | Covers |
 | --- | --- |
 | `tests/test_parser.py` | Dates, amounts (₹, k / lakh, words), categories, levels, periods, recurrence, delete-last/undo detection |
 | `tests/test_grammar_tutor.py` | Heuristic grammar checker, corrections and explanations, tutor flow, small talk, unknown fragments |
 | `tests/test_llm_cooldown.py` | LLM endpoint cooldown on 401/402/403/429 and SpeechService degraded flags |
+| `tests/test_llm_gemini.py` | Gemini chat audio STT, native TTS request/response handling, model + voice defaults |
 | `tests/test_expenses.py` | Expense service: categories, totals, period summaries, formatting |
 | `tests/test_tasks.py` | Task CRUD, recurrence, due reminder selection, labels |
 | `tests/test_english.py` | Curriculum, plans, grading, streak, SRS vocabulary, mistakes, progress |
