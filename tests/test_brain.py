@@ -1128,6 +1128,55 @@ async def test_meta_question_during_lesson_is_not_graded(db, brain, user_factory
     assert plan.awaiting_item_id == item_id
 
 
+async def test_apology_or_forgot_during_lesson_gives_hint_not_wrong_answer(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    await say(db, brain, user, "start lesson")
+    plan = await en.get_active_plan(db, user.id)
+    first = await en.get_item(db, plan.awaiting_item_id)
+    assert first.kind == "grammar"
+
+    for text in (
+        "I currently forgot sorry about it",
+        "sorry I don't know the answer",
+        "I can't remember",
+        "sorry",
+        "wait a minute",
+    ):
+        res = await say(db, brain, user, text)
+        assert res.intent == "hint", text
+        assert res.replies[0] == en.format_hint(first), text
+        assert "No problem" in res.replies[2], text
+        assert plan.awaiting_item_id == first.id
+        await db.refresh(first)
+        assert first.status == "pending" and (first.attempts or 0) == 0, text
+
+    # A real answer right after still grades normally.
+    res = await say(db, brain, user, right_answer(first))
+    assert res.intent == "lesson"
+    assert res.replies[0].startswith("✅ *Correct!*")
+
+    # Advance through the second grammar question, then test on the word-order task.
+    second = await en.get_item(db, plan.awaiting_item_id)
+    assert second.kind == "grammar"
+    res = await say(db, brain, user, right_answer(second))
+    assert res.replies[0].startswith("✅ *Correct!*")
+    jumble = await en.get_item(db, plan.awaiting_item_id)
+    assert jumble.kind == "jumble"
+
+    res = await say(db, brain, user, "I currently forgot sorry about it")
+    assert res.intent == "hint"
+    assert res.replies[0] == en.format_hint(jumble)
+    assert "Not quite" not in " ".join(res.replies)
+    assert plan.awaiting_item_id == jumble.id
+    await db.refresh(jumble)
+    assert jumble.status == "pending" and jumble.is_correct is None
+
+    # A real (wrong) jumble attempt is still graded and moves on as before.
+    res = await say(db, brain, user, wrong_answer(jumble))
+    assert res.intent == "lesson"
+    assert res.replies[0].startswith("❌ Not quite — the correct order is:")
+
+
 async def test_unknown_request_during_lesson_is_not_graded(db, brain, user_factory):
     user = await user_factory(name="Sachin")
     await say(db, brain, user, "start lesson")

@@ -491,7 +491,7 @@ $env:PYTHONIOENCODING="utf-8"
 python -m pytest -q
 ```
 
-Last full run: **484 passed** (~67 s).
+Last full run: **485 passed** (~99 s).
 
 | File | Covers |
 | --- | --- |

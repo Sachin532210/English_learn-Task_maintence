@@ -271,6 +271,75 @@ _CONFUSED_RE = re.compile(
     r"|(?:i\s+have\s+)?no\s+idea(?:\s+what\s+to\s+(?:say|reply))?)$",
     re.I,
 )
+# A short apology / "I forgot" / "I'm not sure" / "wait" sent while a lesson
+# question is waiting is not an answer. Give a hint and keep the question open
+# instead of marking it wrong and moving on.
+_NO_ANSWER_WORDS = frozenset({
+    "i", "im", "i'm", "me", "my", "am", "it", "its", "it's", "this", "that", "the", "a", "an",
+    "one", "to", "about", "on", "with", "for", "of", "and", "but", "so", "too", "very", "really",
+    "just", "only", "now", "currently", "actually", "honestly", "totally", "completely", "bit",
+    "little", "kind", "please", "pls", "plz", "ya", "yeah", "ok", "okay", "hmm", "um", "uh",
+    "answer", "question", "word", "sentence", "right", "again", "example", "meaning",
+    "sorry", "apologies", "apologize", "apologise", "apology", "bad", "oops",
+    "forgot", "forget", "forgotten", "forgetting", "remember", "remembered", "recall", "recollect",
+    "memory", "mind", "blank", "empty", "slipped", "slip",
+    "don't", "dont", "do", "not", "didn't", "didnt", "did", "can't", "cant", "cannot", "couldn't",
+    "couldnt", "could", "able", "unable", "know", "no", "idea", "clue", "guess",
+    "understand", "understood", "get", "getting", "got", "follow", "catch", "caught",
+    "confused", "stuck", "lost", "unsure", "sure", "difficult", "hard", "tough",
+    "how", "what", "why", "should", "can", "you", "help", "explain", "tell", "say", "reply",
+    "write", "type", "start", "begin", "solve", "give", "up", "wait", "hold", "let",
+    "think", "thinking", "minute", "second", "moment", "need", "want",
+})
+_NO_ANSWER_TRIGGER_RE = re.compile(
+    r"\b(?:sorry|apologies|apologize|apologise|apology|oops|my\s+bad|"
+    r"forgot|forget|forgotten|forgetting|remember|remembered|recall|recollect|"
+    r"blank|idea|clue|confused|stuck|lost|unsure|difficult|hard|tough|"
+    r"understand|understood|thinking|help|give\s+up|"
+    r"(?:don'?t|do\s+not|didn'?t|did\s+not|can'?t|cannot|can\s+not|couldn'?t|could\s+not|unable)\s+"
+    r"(?:know|remember|understand|get|follow|answer|do)\b|"
+    r"not\s+(?:sure|able|getting)|no\s+(?:idea|clue)|"
+    r"tell\s+me\s+the\s+answer|give\s+me\s+the\s+answer|"
+    r"wait|hold\s+on|one\s+(?:minute|second|moment)|let\s+me\s+think|"
+    r"give\s+me\s+a\s+(?:minute|second|moment))\b",
+    re.I,
+)
+
+
+def _looks_like_no_answer(text: str) -> bool:
+    """True for short meta replies like "I currently forgot sorry about it" or "wait a minute"."""
+    s = (text or "").strip().lower()
+    if not s or len(s) > 120:
+        return False
+    words = re.findall(r"[a-z']+", s)
+    if not (0 < len(words) <= 14):
+        return False
+    if any(w not in _NO_ANSWER_WORDS for w in words):
+        return False
+    return bool(_NO_ANSWER_TRIGGER_RE.search(s))
+
+
+def _looks_like_real_answer(item: Any, raw: str) -> bool:
+    """True when `raw` is an actual attempt at `item`, even if it sounds like an apology."""
+    p = item.payload or {}
+    low = (raw or "").strip().lower()
+    if english_svc.answer_matches(item, raw):
+        return True
+    if item.kind == "fix":
+        corrected = str(p.get("corrected", "")).strip().lower()
+        original = str(p.get("original", "")).strip().lower()
+        if corrected and corrected in low and (not original or original not in low):
+            return True
+    if item.kind in ("sentence", "speak"):
+        target = str(p.get("target", "")).strip().lower()
+        if target and re.search(rf"(?<![\w]){re.escape(target)}(?![\w])", low):
+            return True
+    if item.kind in ("grammar", "vocab") and p.get("options"):
+        _, understood, _ = grade_choice(raw, str(p.get("answer", "A")).upper(), p.get("options", []), "")
+        if understood:
+            return True
+    return False
+
 # Daily-message mute / unmute (daily lesson drops + evening summaries only).
 _QUIET_ON_RE = re.compile(
     r"^(?:please\s+)?(?:mute(?:\s+(?:me|it|daily|messages|all))?|quiet\s+mode|"
@@ -871,15 +940,23 @@ class Brain:
             replies = [res.reply] + ([res.next_message] if res.next_item is not None and res.next_message else [])
             return BrainResult(replies, "skip", t.voice)
 
-        # "I don't understand anything" / "I'm stuck" during a lesson or roleplay → hint, never a wrong answer.
-        if _CONFUSED_RE.match(s):
-            if has_question:
-                item = await english_svc.get_item(session, active.awaiting_item_id)
-                if item is not None:
-                    return BrainResult(
-                        [english_svc.format_hint(item), "", "_Take your time — or say *skip* to move on. Reply with your answer when you're ready._"],
-                        "hint", t.voice,
-                    )
+        # "I don't understand anything" / "I forgot, sorry" during a lesson or roleplay → hint, never a wrong answer.
+        hint_item = await english_svc.get_item(session, active.awaiting_item_id) if has_question else None
+        wants_hint = bool(_CONFUSED_RE.match(s))
+        if not wants_hint and hint_item is not None and _looks_like_no_answer(s):
+            raw = (t.orig_text or t.text).strip()
+            if not _looks_like_real_answer(hint_item, raw):
+                wants_hint = True
+        if wants_hint:
+            if hint_item is not None:
+                return BrainResult(
+                    [
+                        english_svc.format_hint(hint_item),
+                        "",
+                        "_No problem at all — take your time. Reply with your answer when you're ready, or say *skip* to move on._",
+                    ],
+                    "hint", t.voice,
+                )
             if roleplay_svc.current_state(user) is not None:
                 return BrainResult([roleplay_svc.hint(user)], "hint", t.voice)
             # Nothing to hint at → let the tutor answer.
