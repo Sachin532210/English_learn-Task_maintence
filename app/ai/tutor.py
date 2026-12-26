@@ -255,7 +255,8 @@ Grade the student's answer for the task. Be encouraging but honest. Reply ONLY w
 Rules: corrections lists only real mistakes; if the answer is good, return an empty list.
 Polite address words (Ma'am, Madam, Sir, Ji) are not mistakes.
 Do not ask the student to add more details, reasons or examples.
-For open sentence tasks require the target word to be used correctly and at least 4 words."""
+For open sentence tasks require the target word to be used correctly and at least 4 words.
+Always check the student's English carefully for real mistakes — articles, prepositions, verb patterns, word choice and spelling — even in a polite or casual sentence. Never call a sentence with a clear mistake fully correct. List each mistake in "corrections" with the exact wrong part and the fixed part (e.g. "give the permission" → "give me permission"; "go to home" → "go home"; lowercase "l" → "I")."""
 
 
 def _coerce_llm_grade(data: dict[str, Any] | None, fallback: GradeResult) -> GradeResult | None:
@@ -323,6 +324,46 @@ async def grade_speaking(llm: LLMClient | None, prompt: str, answer: str, tip: s
     data = await llm.chat_json(messages, temperature=0.2, max_tokens=350)
     graded = _coerce_llm_grade(data, base)
     return graded or base
+
+
+_TRANSLATE_GRADE_RULES = """
+This is a TRANSLATION task: the student must say the same thing in natural English.
+- Mark correct=true if the student's sentence conveys the same meaning and tone (polite where asked), even if it uses different wording from the model answer. Example: for "Ask your manager politely if you can go home early", both "Can I go home early today?" and "Could you allow me to leave early, sir?" are correct.
+- If the meaning is right but there is a real grammar mistake, still keep correct=true and list the mistake in "corrections" with the exact fix (e.g. "give the permission" → "give me permission"; "go to home" → "go home"; lowercase "l" → "I"). Mention the corrected sentence in feedback.
+- If the sentence does not convey the task's meaning, set correct=false and give a natural corrected English sentence in feedback.
+- Keep feedback to 1-2 short sentences."""
+
+
+async def grade_translation(
+    llm: LLMClient | None,
+    question: str,
+    target: str,
+    alternatives: list[str] | None,
+    explanation: str,
+    answer: str,
+) -> GradeResult | None:
+    """LLM grading for open-ended translation tasks (accepts valid paraphrases)."""
+    if llm is None or not llm.enabled:
+        return None
+    alts = "; ".join(str(a) for a in (alternatives or []) if str(a).strip())
+    user_msg = (
+        f"Translation task: {question}\n"
+        f"Model answer: {target}\n"
+        f"Other acceptable answers: {alts or '(none)'}\n"
+        + (f"Note: {explanation}\n" if explanation else "")
+        + f"Student's translation: {answer}"
+    )
+    messages = [
+        {"role": "system", "content": _GRADE_SYSTEM + _TRANSLATE_GRADE_RULES},
+        {"role": "user", "content": user_msg},
+    ]
+    data = await llm.chat_json(messages, temperature=0.2, max_tokens=400)
+    graded = _coerce_llm_grade(data, GradeResult(score=0.0, is_correct=False, feedback=""))
+    if graded is None:
+        return None
+    if not str(graded.feedback or "").strip():
+        graded.feedback = "Good translation!" if graded.is_correct else f"A natural translation is: {target}"
+    return graded
 
 
 # ── Formatting ─────────────────────────────────────────────────────────
@@ -816,7 +857,7 @@ Decide what the user's message means and write your reply. Return ONLY valid JSO
 }}
 
 Intent guide:
-- "tutor": English questions (meaning, grammar explanation, translation, "how do I say…", differences between words), requests to correct/improve English. ALWAYS list the user's English mistakes in "corrections" (empty list if correct) and give a short, accurate reply. Keep it concise: 1-2 sentences; add an example only if the user asks for one.
+- "tutor": English questions (meaning, grammar explanation, translation, "how do I say…", differences between words), requests to correct/improve English. ALWAYS scan the user's English carefully for real mistakes — even in polite requests or casual chat — and list each in "corrections" with the exact wrong part and fixed part (e.g. "give the permission" → "give me permission"; "go to home" → "go home"; "Can l go" → "Can I go"). Never call a sentence with a clear mistake completely correct; when there is a mistake, name the corrected sentence in "reply". Give a short, accurate reply. Keep it concise: 1-2 sentences; add an example only if the user asks for one.
 - "chat": greetings, thanks, small talk, "how are you". Reply warmly and briefly (1-2 sentences); gently invite English practice only when it fits. Never grade a greeting or small talk as an English sentence. Correct any clear mistakes via "corrections".
 - "log_expense": the user is recording money they spent: args {{"amount": number in rupees or null, "category": one of Food, Groceries, Transport, Shopping, Bills & Utilities, Rent, Health, Entertainment, Education, Travel, Personal Care, Gifts & Donations, Other, "note": short label, "date": "today"|"yesterday"|"YYYY-MM-DD"}}.
 - "query_expenses": asking about spending totals: args {{"period": "today"|"yesterday"|"week"|"last_week"|"month"|"last_month", "category": category or null}}.

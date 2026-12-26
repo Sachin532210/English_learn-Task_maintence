@@ -525,6 +525,16 @@ def _rule_fixed_phrases(text: str) -> tuple[str, list[Correction]]:
         (r"\bdidn'?t\s+understood\b", "didn't understand", "grammar", "After 'didn't', use the base verb: 'didn't understand'."),
         (r"\bcousin\s+(brother|sister)\b", "cousin", "vocabulary", "In English, 'cousin' covers both male and female cousins — there is no need to add 'brother' or 'sister'."),
         (r"\bpeople(s)\b(?!\s+(?:of|in|from)\b)", "people", "grammar", "'People' is already plural — say 'many people', not 'many peoples'."),
+        (r"\b(go|goes|went|going|come|comes|came|coming|get|gets|got|getting|reach|reaches|reached|return|returns|returned|walk|walks|walked|run|runs|ran)\s+to\s+home\b", r"\1 home", "grammar",
+         "Say 'go home', 'come home' or 'get home' — 'home' does not need 'to' after these verbs."),
+        (r"\b(give|grant)\s+the\s+permission\b(?!\s+to\s+(?:me|him|her|them|us|you)\b)", r"\1 me permission", "grammar",
+         "Say 'give me permission' or 'allow me to…', not 'give the permission'."),
+        (r"\b(give|gives|gave|giving|grant|grants|granted|granting)\s+(?:the\s+)?permission\s+to\s+me\b", r"\1 me permission", "grammar",
+         "Put 'me' before 'permission': 'give me permission to…'."),
+        (r"\b(take|takes|took|taking|get|gets|got|getting|obtain|obtains|obtained|seek|seeks|sought)\s+the\s+permission\b", r"\1 permission", "grammar",
+         "Say 'take permission' or 'get permission' — drop 'the'."),
+        (r"\b(ask|asks|asked|asking)\s+the\s+permission\b", r"\1 for permission", "grammar",
+         "Say 'ask for permission', not 'ask the permission'."),
     ]
     for pattern, repl, category, expl in rules:
         rx = re.compile(pattern, re.I)
@@ -662,6 +672,13 @@ def _rule_articles_and_capital(text: str) -> tuple[str, list[Correction]]:
     rx = re.compile(r"(?<![\w.])i(?=[\s,'’]|$)(?!\.e\.)")
     for m in reversed(list(rx.finditer(out))):
         corrections.append(Correction("i", "I", "spelling", "The pronoun 'I' is always capitalised."))
+        out = out[: m.start()] + "I" + out[m.end():]
+
+    # lowercase "l" typed in place of the pronoun "I" ("Can l go home?")
+    rx = re.compile(r"(?<![\w.])l(?=\s+[a-z])")
+    for m in reversed(list(rx.finditer(out))):
+        corrections.append(Correction("l", "I", "spelling",
+                                      "Use a capital 'I' for the pronoun — 'l' is a lowercase L."))
         out = out[: m.start()] + "I" + out[m.end():]
     for m in reversed(list(_PLACE_RE.finditer(out))):
         word = m.group(1)

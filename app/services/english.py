@@ -21,6 +21,7 @@ from app.ai.tutor import (
     grade_choice,
     grade_sentence,
     grade_speaking,
+    grade_translation,
 )
 from app.models import LEVEL_LABELS, LEVELS, Mistake, Plan, PlanItem, User, VocabItem
 from app.timeutil import ensure_utc, local_now, local_today, to_local, utcnow
@@ -744,14 +745,90 @@ def grade_jumble(payload: dict[str, Any], answer: str) -> tuple[bool, str]:
     return False, msg
 
 
+_TRANSLATE_STOP = frozenset({
+    "a", "an", "the", "i", "me", "my", "we", "us", "our", "you", "your", "please",
+    "sir", "madam", "maam", "ma'am", "can", "could", "may", "might", "would", "will", "shall",
+    "should", "do", "does", "did", "to", "for", "of", "in", "on", "at", "and", "but", "so",
+    "today", "now", "just", "very", "really",
+})
+
+
+def _translate_content_words(text: str) -> set[str]:
+    return {w for w in _normalize_answer(text).split() if w not in _TRANSLATE_STOP}
+
+
+def _polite_permission_equivalent(payload: dict[str, Any], text: str) -> bool:
+    """Lenient offline match for 'ask politely for permission' style tasks.
+
+    Accepts paraphrases such as "Could you allow me to leave early, sir?" or
+    "Could you please give me permission to go home early?" for a task whose
+    model answer is "Can I go home early today?", without accepting a different
+    meaning like "Could you go home early?".
+    """
+    given = _normalize_answer(text)
+    if not given:
+        return False
+    permission_variants = [
+        v for v in _translate_variants(payload) if re.match(r"^(?:can|could|may|would)\s+(?:i|we)\b", v)
+    ]
+    if not permission_variants:
+        return False
+    cand_words = _translate_content_words(given)
+
+    def shares_meaning() -> bool:
+        return any(len(cand_words & _translate_content_words(v)) >= 2 for v in permission_variants)
+
+    # Direct request: "Can/Could/May I go home early…?"
+    if re.match(r"^(?:can|could|may|would)\s+(?:i|we)\s+\S", given):
+        return shares_meaning()
+    # Indirect polite request to the manager: "Could you allow/let me…, give me permission…"
+    if re.match(r"^(?:can|could|would|will|may)\s+you\b", given) and re.search(
+        r"\b(allow|let|permit|permission|give|grant)\b", given
+    ) and re.search(r"\b(i|me|my|us|our)\b", given):
+        return shares_meaning()
+    return False
+
+
+def looks_like_translate_attempt(item: PlanItem, answer: str) -> bool:
+    """True when `answer` is plausibly an attempt at this translation task."""
+    if item.kind != "translate":
+        return False
+    payload = item.payload or {}
+    raw = (answer or "").strip()
+    if not raw:
+        return False
+    if answer_matches(item, raw):
+        return True
+    corrected, _ = check_grammar(raw)
+    if _polite_permission_equivalent(payload, raw) or _polite_permission_equivalent(payload, corrected):
+        return True
+    task_words = set()
+    for value in [payload.get("target", ""), *(payload.get("alternatives") or []), payload.get("question", "")]:
+        task_words |= _translate_content_words(str(value or ""))
+    return bool(task_words & _translate_content_words(raw))
+
+
 def grade_translate(payload: dict[str, Any], answer: str) -> tuple[bool, str]:
     target = str(payload.get("target", ""))
     explanation = payload.get("explanation") or ""
     given = _normalize_answer(answer)
     if not given:
         return False, "I didn't catch an answer — type your English translation."
+    corrected, grammar_corrections = check_grammar(answer)
     if given in _translate_variants(payload):
         msg = "Correct! That's a natural English translation."
+        if explanation:
+            msg += f"\n_{explanation}_"
+        return True, msg
+    if (
+        _polite_permission_equivalent(payload, answer)
+        or (grammar_corrections and _polite_permission_equivalent(payload, corrected))
+        or (grammar_corrections and _normalize_answer(corrected) in _translate_variants(payload))
+    ):
+        if grammar_corrections and corrected != answer.strip():
+            msg = f"Good translation — one small fix makes it natural: *{corrected}*"
+        else:
+            msg = "Correct! That's a natural English translation."
         if explanation:
             msg += f"\n_{explanation}_"
         return True, msg
@@ -879,10 +956,38 @@ async def submit_answer(
         score = 1.0 if ok else 0.0
         raw_feedback = ("✅ " if ok else "❌ ") + fb
     elif item.kind == "translate":
-        ok, fb = grade_translate(p, answer)
+        offline_ok, offline_fb = grade_translate(p, answer)
+        ok, fb = offline_ok, offline_fb
+        graded = await grade_translation(
+            llm,
+            str(p.get("question") or item.prompt or ""),
+            str(p.get("target", "")),
+            p.get("alternatives") or [],
+            str(p.get("explanation") or ""),
+            answer,
+        )
+        if graded is not None:
+            # Accept a valid paraphrase found by the LLM, but never throw away a
+            # deterministic match (e.g. a polite permission paraphrase) just
+            # because the LLM was stricter.
+            if graded.is_correct or not offline_ok:
+                ok = graded.is_correct
+                fb = graded.feedback or fb
+            corrections = list(graded.corrections or [])
+        _, rule_raw = check_grammar(answer)
+        rule_corr = [
+            {"original": c.original, "corrected": c.corrected, "category": c.category, "explanation": c.explanation}
+            for c in rule_raw
+        ]
+        corrections = _merge_corrections(corrections, rule_corr)
         is_correct = ok
         score = 1.0 if ok else 0.0
         raw_feedback = ("✅ " if ok else "❌ ") + fb
+        block = format_corrections_block(corrections)
+        if block:
+            raw_feedback += "\n\n" + block
+        if corrections:
+            item.payload = {**p, "corrections": corrections[:8]}
     elif item.kind == "fix":
         ok, fb = grade_fix(p, answer)
         is_correct = ok

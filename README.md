@@ -15,7 +15,8 @@ Cloud API number and an OpenAI-compatible API key.
 
 **English learning (the main priority)** — SuperFluency-style spoken English course
 - **7-step daily lesson** (~20 min SuperFluency flow): 2 grammar steps (the first teaches
-  today's point), sentence jumble, translate from your native language, optional error fix,
+  today's point), sentence jumble, translate from your native language (natural paraphrases
+  and polite requests are accepted, and real slips get a quick fix), optional error fix,
   vocabulary, spaced-repetition review, then write a sentence and `speak` it. Built-in
   curriculum of **10 lessons per level × 3 levels (A1–A2, B1–B2, C1)**; a daily lesson is a
   handful of quick questions (`estimated_minutes` scales with length).
@@ -491,7 +492,7 @@ $env:PYTHONIOENCODING="utf-8"
 python -m pytest -q
 ```
 
-Last full run: **485 passed** (~99 s).
+Last full run: **501 passed** (~98 s).
 
 | File | Covers |
 | --- | --- |

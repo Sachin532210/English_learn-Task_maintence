@@ -1198,3 +1198,206 @@ async def test_unknown_request_during_lesson_is_not_graded(db, brain, user_facto
         answer = str((item.payload or {}).get("answer", "A"))
         res = await say(db, brain, user, answer)
         assert res.intent in ("lesson", "lesson_complete"), res.replies
+
+
+# ── Translate lesson: polite paraphrases, mistakes, clarifying questions ──
+
+PERMISSION_TRANSLATE = {
+    "target": "Can I go home early today?",
+    "alternatives": [
+        "May I go home early today?",
+        "Could I go home early today?",
+        "Can I leave early today?",
+        "Could I leave early today, please?",
+    ],
+    "explanation": "Use “Can I…?” to ask for permission.",
+    "question": "Say it in English (English): You want to go home early. Ask your manager politely.",
+    "hint": "Use Can I…? to ask for permission.",
+}
+
+
+async def _goto_translate(db, brain, user, payload: dict | None = None):
+    await say(db, brain, user, "start lesson")
+    plan = await en.get_active_plan(db, user.id)
+    item = None
+    for _ in range(4):
+        item = await en.get_item(db, plan.awaiting_item_id)
+        if item.kind == "translate":
+            break
+        await say(db, brain, user, right_answer(item))
+    assert item is not None and item.kind == "translate"
+    if payload:
+        item.payload = {**item.payload, **payload}
+        await db.flush()
+    return plan, item
+
+
+async def test_translate_polite_paraphrase_with_mistake_is_corrected_and_recorded(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    plan, item = await _goto_translate(db, brain, user, PERMISSION_TRANSLATE)
+
+    res = await say(db, brain, user, "Could you please give the permission to go home early, sir?")
+    assert res.intent == "lesson"
+    assert res.replies[0].startswith("✅")
+    assert "give me permission to go home early, sir?" in res.replies[0]
+    assert "✏️ *Quick fix*" in res.replies[0]
+    assert "_give the permission_ → *give me permission*" in res.replies[0]
+    assert plan.awaiting_item_id != item.id
+    await db.refresh(item)
+    assert item.status == "done" and item.is_correct is True and item.score == 1.0
+    # next question is still delivered
+    assert "English practice" in res.replies[1]
+
+    # the mistake was saved in the notebook and attached to the item's report data
+    rows = (await db.execute(select(Mistake).where(Mistake.user_id == user.id))).scalars().all()
+    pairs = {(m.original.lower(), m.corrected.lower()) for m in rows}
+    assert ("give the permission", "give me permission") in pairs
+    stored = (item.payload or {}).get("corrections") or []
+    assert any(c["original"] == "give the permission" for c in stored)
+
+
+async def test_translate_correct_polite_paraphrase_is_accepted_without_fix(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    plan, item = await _goto_translate(db, brain, user, PERMISSION_TRANSLATE)
+
+    res = await say(db, brain, user, "Could you allow me to leave early, sir?")
+    assert res.intent == "lesson"
+    assert res.replies[0].startswith("✅")
+    assert "Correct! That's a natural English translation." in res.replies[0]
+    assert "Quick fix" not in res.replies[0]
+    await db.refresh(item)
+    assert item.status == "done" and item.is_correct is True and item.score == 1.0
+    rows = (await db.execute(select(Mistake).where(Mistake.user_id == user.id))).scalars().all()
+    assert rows == []
+
+
+async def test_translate_detects_lowercase_l_and_go_to_home(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    plan, item = await _goto_translate(db, brain, user, PERMISSION_TRANSLATE)
+
+    res = await say(db, brain, user, "Can l go to home early")
+    assert res.intent == "lesson"
+    assert res.replies[0].startswith("✅")
+    assert "Can I go home early" in res.replies[0]
+    assert "_go to home_ → *go home*" in res.replies[0]
+    assert "_l_ → *I*" in res.replies[0]
+    await db.refresh(item)
+    assert item.status == "done" and item.is_correct is True
+
+    rows = (await db.execute(select(Mistake).where(Mistake.user_id == user.id))).scalars().all()
+    pairs = {(m.original.lower(), m.corrected.lower()) for m in rows}
+    assert ("go to home", "go home") in pairs
+    assert ("l", "i") in pairs
+
+
+async def test_translate_clarifying_questions_get_hint_and_keep_question_open(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    plan, item = await _goto_translate(db, brain, user, PERMISSION_TRANSLATE)
+
+    for question in ("Which one", "What should I write?", "What?", "Which one should I choose?"):
+        res = await say(db, brain, user, question)
+        assert res.intent == "hint", question
+        assert res.replies[0] == en.format_hint(item), question
+        assert "reply with your answer" in res.replies[-1].lower(), question
+        assert plan.awaiting_item_id == item.id, question
+        await db.refresh(item)
+        assert item.status == "pending" and item.is_correct is None, question
+        assert "Not quite" not in " ".join(res.replies), question
+
+    # A language question goes to the tutor and also keeps the task open.
+    res = await say(db, brain, user, "How do I say this in English?")
+    assert res.intent == "tutor"
+    assert res.replies[-1] == WAITING_NOTE
+    assert plan.awaiting_item_id == item.id
+
+    # A real answer after the clarifications is still graded and moves on.
+    res = await say(db, brain, user, "Can I go home early today?")
+    assert res.intent == "lesson"
+    assert res.replies[0].startswith("✅ Correct! That's a natural English translation.")
+    await db.refresh(item)
+    assert item.status == "done" and item.is_correct is True
+    assert plan.awaiting_item_id != item.id
+
+
+async def test_translate_wrong_meaning_is_graded_wrong_and_shows_target(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    plan, item = await _goto_translate(db, brain, user, PERMISSION_TRANSLATE)
+
+    res = await say(db, brain, user, "Could you go home early?")
+    assert res.intent == "lesson"
+    assert res.replies[0].startswith("❌ Not quite — a natural translation is: *Can I go home early today?*")
+    await db.refresh(item)
+    assert item.status == "done" and item.is_correct is False and item.score == 0.0
+    assert plan.awaiting_item_id != item.id
+
+
+async def test_translate_question_shaped_answer_is_graded_not_treated_as_clarification(db, brain, user_factory):
+    user = await user_factory(name="Sachin")
+    plan, item = await _goto_translate(db, brain, user, {
+        "target": "Can I use your phone?",
+        "alternatives": ["May I use your phone?", "Could I use your phone?"],
+        "explanation": "Ask politely with Can I…?",
+        "question": "Say it in English (English): You want to borrow your friend's phone.",
+        "hint": "Start with Can I…?",
+    })
+
+    res = await say(db, brain, user, "Could I use your phone, please?")
+    assert res.intent == "lesson"
+    assert res.replies[0].startswith("✅")
+    assert "Not quite" not in res.replies[0]
+    await db.refresh(item)
+    assert item.status == "done" and item.is_correct is True
+    assert plan.awaiting_item_id != item.id
+
+
+class _FakeUnderstandLLM:
+    enabled = True
+
+    def __init__(self, data: dict):
+        self.data = data
+
+    async def chat_json(self, messages, **kwargs):
+        return self.data
+
+
+async def test_llm_chat_cannot_praise_a_real_mistake_without_correcting_it(db, make_brain, user_factory):
+    user = await user_factory(name="Sachin")
+    llm = _FakeUnderstandLLM({
+        "intent": "chat",
+        "reply": "This is polite and clear, Sachin!",
+        "corrections": [],
+        "args": {},
+    })
+    live_brain = make_brain(llm=llm)
+
+    res = await live_brain.handle_text(db, user, "Could you please give the permission to go home early, sir?")
+    await db.flush()
+    assert res.intent == "chat"
+    assert "This is polite and clear, Sachin!" in res.replies[0]
+    # Deterministic rules still found the mistake and attached the fix.
+    assert "✏️ *Quick fix*" in res.replies[0]
+    assert "_give the permission_ → *give me permission*" in res.replies[0]
+    rows = (await db.execute(select(Mistake).where(Mistake.user_id == user.id))).scalars().all()
+    assert {(m.original.lower(), m.corrected.lower()) for m in rows} == {
+        ("give the permission", "give me permission")
+    }
+
+    # A question *about* the phrase is meta, so the quoted words are not flagged.
+    res = await live_brain.handle_text(db, user, "What does give the permission mean?")
+    await db.flush()
+    assert "Quick fix" not in res.replies[0]
+
+
+async def test_llm_chat_keeps_clean_polite_sentence_uncorrected(db, make_brain, user_factory):
+    user = await user_factory(name="Sachin")
+    llm = _FakeUnderstandLLM({
+        "intent": "chat",
+        "reply": "This is polite and clear, Sachin!",
+        "corrections": [],
+        "args": {},
+    })
+    res = await make_brain(llm=llm).handle_text(db, user, "Could you allow me to leave early, sir?")
+    await db.flush()
+    assert res.replies[0] == "This is polite and clear, Sachin!"
+    rows = (await db.execute(select(Mistake).where(Mistake.user_id == user.id))).scalars().all()
+    assert rows == []

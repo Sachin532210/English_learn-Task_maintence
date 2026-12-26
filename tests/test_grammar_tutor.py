@@ -24,6 +24,13 @@ from app.ai import tutor as T
         ("I bought a apple yesterday.", "I bought an apple yesterday.", "an"),
         ("I did not went to school yesterday.", "I did not go to school yesterday.", "base verb"),
         ("I am living here since five years.", "I am living here for five years.", "for"),
+        # polite permission requests (natural Indian English: "sir" is kept)
+        (
+            "Could you please give the permission to go home early, sir?",
+            "Could you please give me permission to go home early, sir?",
+            "permission",
+        ),
+        ("Can l go to home early", "Can I go home early", "home"),
     ],
 )
 def test_check_grammar_fixes_common_mistakes(wrong, right, needle_in_explanation):
@@ -200,6 +207,47 @@ def test_llm_prompt_protects_polite_address_and_ignores_voice_request():
     assert "give voice" in prompt
     assert "add one short example" not in prompt
     assert "Polite address words (Ma'am, Madam, Sir, Ji) are not mistakes." in _GRADE_SYSTEM
+    # The LLM is explicitly told to find and correct real mistakes everywhere.
+    assert "give the permission" in prompt and "go to home" in prompt
+    assert "give the permission" in _GRADE_SYSTEM and "go to home" in _GRADE_SYSTEM
+    assert "give the permission" in T._TRANSLATE_GRADE_RULES
+
+
+def test_check_grammar_keeps_polite_address_words_and_reports_only_real_faults():
+    corrected, corrections = G.check_grammar("Can l go to home early, sir?")
+    assert corrected == "Can I go home early, sir?"
+    pairs = {(c.original, c.corrected) for c in corrections}
+    assert ("go to home", "go home") in pairs
+    assert ("l", "I") in pairs
+    for c in corrections:
+        assert "sir" not in c.original.lower() and "sir" not in c.corrected.lower()
+
+    # Already-correct polite requests produce no corrections.
+    for text in (
+        "Could you allow me to leave early, sir?",
+        "Can I go home early today?",
+        "Could you please give me permission to go home early, sir?",
+        "Could you please give the permission to him?",
+    ):
+        out, cs = G.check_grammar(text)
+        assert out == text and cs == [], text
+
+    # Third-person past tense "gave the permission" is not turned into "gave me permission".
+    out, cs = G.check_grammar("The manager gave the permission for the event.")
+    assert out == "The manager gave the permission for the event."
+    assert cs == []
+
+
+def test_demo_tutor_finds_and_fixes_polite_permission_mistake():
+    out = T.demo_tutor_reply("Could you please give the permission to go home early, sir?")
+    assert "clear and correct" not in out["reply"].lower()
+    assert "give me permission to go home early, sir?" in out["reply"]
+    assert any(c["original"] == "give the permission" and c["corrected"] == "give me permission" for c in out["corrections"])
+
+    out = T.demo_tutor_reply("Can l go to home early")
+    assert "Can I go home early" in out["reply"]
+    pairs = {(c["original"], c["corrected"]) for c in out["corrections"]}
+    assert ("go to home", "go home") in pairs and ("l", "I") in pairs
 
 
 def test_demo_tutor_handles_small_talk_without_grading_it():

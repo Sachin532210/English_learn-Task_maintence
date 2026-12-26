@@ -102,6 +102,156 @@ def test_jumble_and_translate_graders():
     assert en.answer_matches(grammar, "I saw that movie last week") is False
 
 
+def _permission_translate_payload() -> dict:
+    return {
+        "target": "Can I go home early today?",
+        "alternatives": [
+            "May I go home early today?",
+            "Could I go home early today?",
+            "Can I leave early today?",
+            "Could I leave early today, please?",
+        ],
+        "explanation": "Use “Can I…?” to ask for permission.",
+        "question": "Say it in English (English): You want to go home early. Ask your manager politely.",
+    }
+
+
+def test_translate_grader_accepts_polite_paraphrases_and_flags_real_mistakes():
+    tp = _permission_translate_payload()
+
+    # A natural, polite indirect request is accepted without any correction.
+    ok, msg = en.grade_translate(tp, "Could you allow me to leave early, sir?")
+    assert ok is True
+    assert msg == "Correct! That's a natural English translation.\n_Use “Can I…?” to ask for permission._"
+    assert en.grade_translate(tp, "Can I go home early today?")[0] is True
+
+    # A right-meaning attempt with real mistakes is still accepted, but the
+    # mistake is surfaced with the fixed sentence.
+    ok, msg = en.grade_translate(tp, "Could you please give the permission to go home early, sir?")
+    assert ok is True
+    assert "Could you please give me permission to go home early, sir?" in msg
+
+    ok, msg = en.grade_translate(tp, "Can l go to home early")
+    assert ok is True
+    assert "Can I go home early" in msg
+
+    # Different meaning is still wrong, with the target shown.
+    for bad in ("Could you go home early?", "I have hunger.", "Which one"):
+        ok, msg = en.grade_translate(tp, bad)
+        assert ok is False, bad
+        assert "Not quite" in msg and "Can I go home early today?" in msg
+
+    # Attempt detection used by the brain router.
+    item = PlanItem(kind="translate", payload=tp, status="pending", user_id=1, plan_id=1)
+    assert en.looks_like_translate_attempt(item, "Which one") is False
+    assert en.looks_like_translate_attempt(item, "What does this mean") is False
+    assert en.looks_like_translate_attempt(item, "Could you allow me to leave early, sir?") is True
+    assert en.looks_like_translate_attempt(item, "Could you please give the permission to go home early, sir?") is True
+    assert en.looks_like_translate_attempt(item, "Can l go to home early") is True
+    # Permission-task matching only applies to permission targets.
+    assert en._polite_permission_equivalent({"target": "I am hungry.", "alternatives": []}, "Could I eat, please?") is False
+
+
+class _FakeGradeLLM:
+    enabled = True
+
+    def __init__(self, data):
+        self.data = data
+        self.calls: list[list[dict]] = []
+
+    async def chat_json(self, messages, **kwargs):
+        self.calls.append(messages)
+        return self.data
+
+
+async def test_grade_translation_llm_accepts_paraphrase_and_surfaces_corrections():
+    from app.ai import tutor as T
+
+    tp = _permission_translate_payload()
+    llm = _FakeGradeLLM({
+        "score": 90,
+        "correct": True,
+        "feedback": "Good translation! Use “give me permission”.",
+        "corrections": [{
+            "original": "give the permission", "corrected": "give me permission",
+            "category": "grammar", "explanation": "Say 'give me permission'.",
+        }],
+    })
+    res = await T.grade_translation(
+        llm, tp["question"], tp["target"], tp["alternatives"], tp["explanation"],
+        "Could you please give the permission to go home early, sir?",
+    )
+    assert res is not None and res.is_correct is True
+    assert res.corrections and res.corrections[0]["corrected"] == "give me permission"
+    system = llm.calls[0][0]["content"]
+    assert "TRANSLATION task" in system and "different wording" in system
+    assert "give the permission" in system and "go to home" in system
+
+    # No LLM configured (or LLM failure) → None, so the offline grader is used.
+    assert await T.grade_translation(None, tp["question"], tp["target"], tp["alternatives"], tp["explanation"], "x") is None
+
+
+async def test_translate_submission_combines_llm_and_rule_corrections(db, user_factory):
+    from app.ai import tutor as T
+
+    user = await user_factory(level="intermediate", native_language="english")
+    plan = await en.ensure_daily_plan(db, user, TODAY)
+    await en.start_plan(db, user, plan)
+    items = await en.get_plan_items(db, plan.id)
+    item = next(it for it in items if it.kind == "translate")
+    item.payload = _permission_translate_payload()
+    plan.awaiting_item_id = item.id
+    await db.flush()
+
+    # LLM finds the paraphrase and adds its own correction; deterministic rules
+    # add the remaining mistakes too.
+    llm = _FakeGradeLLM({
+        "score": 85,
+        "correct": True,
+        "feedback": "Good translation — almost perfect!",
+        "corrections": [{
+            "original": "give the permission", "corrected": "give me permission",
+            "category": "grammar", "explanation": "Say 'give me permission'.",
+        }],
+    })
+    res = await en.submit_answer(
+        db, user, plan, item, "Can l go to home early without the permission?",
+        llm=llm, today=TODAY,
+    )
+    # LLM judged the grammar right; offline permission matching still keeps it correct.
+    assert res.is_correct is True
+    assert "Quick fix" in res.reply
+    assert "_go to home_ → *go home*" in res.reply
+    assert "_l_ → *I*" in res.reply
+    mistakes = (await db.execute(select(Mistake).where(Mistake.user_id == user.id))).scalars().all()
+    pairs = {(m.original.lower(), m.corrected.lower()) for m in mistakes}
+    assert ("give the permission", "give me permission") in pairs
+    assert ("go to home", "go home") in pairs
+    assert ("l", "i") in pairs
+    stored = (item.payload or {}).get("corrections") or []
+    assert stored and any(c["original"] == "go to home" for c in stored)
+
+
+async def test_translate_submission_offline_match_survives_strict_llm(db, user_factory):
+    user = await user_factory(level="intermediate", native_language="english")
+    plan = await en.ensure_daily_plan(db, user, TODAY)
+    await en.start_plan(db, user, plan)
+    items = await en.get_plan_items(db, plan.id)
+    item = next(it for it in items if it.kind == "translate")
+    item.payload = _permission_translate_payload()
+    plan.awaiting_item_id = item.id
+    await db.flush()
+
+    llm = _FakeGradeLLM({"score": 40, "correct": False, "feedback": "Not quite.", "corrections": []})
+    res = await en.submit_answer(
+        db, user, plan, item, "Could you please give the permission to go home early, sir?",
+        llm=llm, today=TODAY,
+    )
+    assert res.is_correct is True
+    assert res.reply.startswith("✅")
+    assert "give me permission" in res.reply
+
+
 def test_format_hint_for_jumble_and_translate():
     jumble = PlanItem(
         kind="jumble", status="pending", user_id=1, plan_id=1,

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import native as native_ai
 from app.ai.curriculum import get_lesson, lesson_count
+from app.ai.grammar_rules import check_grammar
 from app.ai.llm import LLMClient
 from app.ai.speech import SpeechService
 from app.ai.tutor import (
@@ -394,6 +395,25 @@ _QUESTION_START_RE = re.compile(
     r"^(?:what\s+(?:does|is|do)|what's\s+the\s+meaning|meaning\s+of|what\s+is\s+the\s+meaning|"
     r"how\s+(?:do\s+you|to)\s+pronounce|how\s+do\s+i\s+say|translate|explain|difference\s+between|"
     r"tell\s+me\s+the\s+meaning|define)\b",
+    re.I,
+)
+# Clarifying questions about the waiting task itself ("Which one?", "What should
+# I write?", "Can I use 'could'?") — not answers to be graded wrong.
+_CLARIFY_RE = re.compile(
+    r"^(?:"
+    r"(?:which|what)\s+(?:one|answer|option|letter|question|number|word|sentence)\b.*|"
+    r"what(?:\?+|$).*|"
+    r"which(?:\?+|$).*|"
+    r"huh+\??$|"
+    r"what\s+(?:should|do)\s+i\s+(?:say|answer|write|reply|type|choose|pick|use|do)\b.*|"
+    r"(?:which|what)\s+(?:should|do)\s+i\s+(?:choose|pick|use|say|answer|write|reply)\b.*|"
+    r"what(?:'s| is)\s+(?:the\s+)?(?:answer|question|hint)\b.*|"
+    r"how\s+(?:do|should|can|to)\s+(?:i\s+)?(?:say|answer|write|reply|type|translate|solve|do|use)\b.*|"
+    r"(?:can|could|should|shall|do|does|did|is|are|will|would)\s+(?:i|we|you)\s+(?:use|say|write|answer|choose|pick|type|reply|mean)\b.*|"
+    r"what\s+do\s+you\s+mean\b.*|"
+    r"do\s+you\s+mean\b.*|"
+    r"(?:is|am)\s+(?:it|this|that|i)\s+(?:correct|right|ok|okay)\b.*"
+    r")",
     re.I,
 )
 # A bare reply to "How much did it cost?" — "250", "₹250", "1.5k", "250 only".
@@ -1370,7 +1390,12 @@ class Brain:
 
         payload = item.payload or {}
         raw = (t.orig_text or t.text).strip()
-        raw_low = t.orig_low or t.low
+        raw_low = (t.orig_low or t.low).strip()
+        matches_item = english_svc.answer_matches(item, raw)
+        # A translation attempt can look like a polite request ("Could you please
+        # give me permission to go home early, sir?") — never treat that as an
+        # unsupported app request or a question about the task.
+        translate_attempt = item.kind == "translate" and english_svc.looks_like_translate_attempt(item, raw)
         # Thanglish is fine for commands and chat, but it isn't an English answer —
         # hand it to the tutor instead of grading it as a wrong sentence.
         if is_tanglish(raw):
@@ -1378,41 +1403,64 @@ class Brain:
             res.intent = "tutor"
             return await self._with_waiting_note(t, res)
         # Questions about SAISH itself / the user are never graded as lesson answers.
-        if _META_QUESTION_RE.match(raw_low) and not english_svc.answer_matches(item, raw):
+        if _META_QUESTION_RE.match(raw_low) and not matches_item:
             res = await self._tutor(t)
             res.intent = "tutor"
             return await self._with_waiting_note(t, res)
         # A request for something SAISH doesn't offer ("show invoices", "could you
         # show the invoices", ...) is not a wrong lesson answer — answer it as the
         # tutor normally would and keep the question waiting.
-        if looks_like_unsupported_request(raw) and not english_svc.answer_matches(item, raw):
+        if looks_like_unsupported_request(raw) and not matches_item and not translate_attempt:
             target = str(payload.get("target", "")).lower()
             if item.kind not in ("sentence", "speak") or not target or target not in raw_low:
                 res = await self._tutor(t)
                 res.intent = "tutor"
                 return await self._with_waiting_note(t, res)
-        # Questions asked *about* the question go to the tutor instead of being graded.
-        is_question = raw.endswith("?") or bool(_QUESTION_START_RE.match(raw))
-        if is_question and item.kind in ("grammar", "vocab") and payload.get("options"):
-            _, understood, _ = grade_choice(
+        # For choice questions, a full option text that happens to start with a
+        # question word is still a valid answer.
+        choice_understood = False
+        if item.kind in ("grammar", "vocab") and payload.get("options"):
+            _, choice_understood, _ = grade_choice(
                 raw, str(payload.get("answer", "A")).upper(), payload.get("options", []), payload.get("explanation", "")
             )
-            if not understood and len(raw.split()) >= 3:
+        is_question = raw.rstrip().endswith("?") or bool(_QUESTION_START_RE.match(raw))
+        meta_language_question = bool(_QUESTION_START_RE.match(raw))
+        clarify = meta_language_question or bool(_CLARIFY_RE.match(raw_low))
+        if clarify and not matches_item and not choice_understood:
+            # "What is the meaning of…?" → teach; "Which one?" / "What should
+            # I write?" → hint. In both cases the question stays open.
+            if meta_language_question:
                 res = await self._tutor(t)
                 res.intent = "tutor"
                 return await self._with_waiting_note(t, res)
-        elif is_question and item.kind in ("jumble", "translate"):
-            # A question that isn't itself the target answer is a doubt about the task.
-            if not english_svc.answer_matches(item, raw):
+            # A translation can itself be question-shaped ("Could I use your
+            # phone, please?") — if it looks like an attempt, grade it.
+            if not translate_attempt:
+                return BrainResult(
+                    [
+                        english_svc.format_hint(item),
+                        "",
+                        "📘 _Your lesson question is still waiting — reply with your answer, or say *skip* or *pause*._",
+                    ],
+                    "hint", t.voice,
+                )
+        if is_question and not matches_item and not choice_understood:
+            if item.kind in ("jumble",):
                 res = await self._tutor(t)
                 res.intent = "tutor"
                 return await self._with_waiting_note(t, res)
-        elif is_question and item.kind in ("sentence", "speak"):
-            target = str(payload.get("target", "")).lower()
-            if not target or target not in raw_low:
+            if item.kind in ("sentence", "speak"):
+                target = str(payload.get("target", "")).lower()
+                if not target or target not in raw_low:
+                    res = await self._tutor(t)
+                    res.intent = "tutor"
+                    return await self._with_waiting_note(t, res)
+            if item.kind in ("grammar", "vocab") and payload.get("options") and len(raw.split()) >= 3:
                 res = await self._tutor(t)
                 res.intent = "tutor"
                 return await self._with_waiting_note(t, res)
+            # Translate answers themselves are often question-shaped ("Could you
+            # allow me to leave early, sir?"), so they fall through to grading.
 
         res = await english_svc.submit_answer(
             session, user, plan, item, raw, llm=self.llm,
@@ -1456,6 +1504,26 @@ class Brain:
         if intent in ("tutor", "chat", "unknown"):
             if intent == "unknown" and not reply:
                 return None
+            # Safety net: never let a real, known mistake slip through as
+            # "correct" just because the LLM missed it. Skip meta questions
+            # (meanings, pronunciation, quoted phrases) where the words are
+            # being discussed rather than used by the learner.
+            raw = (t.orig_text or t.text).strip()
+            if (
+                raw
+                and not is_tanglish(raw)
+                and not _QUESTION_START_RE.match(raw)
+                and not _META_QUESTION_RE.match(raw.lower())
+                and not re.match(r"^(?:is\s+this\s+correct|correct\s+this|check\s+this|fix\s+this|proofread)\b", raw, re.I)
+                and not re.search(r"[\"'“”:]", raw)
+            ):
+                rule_corr = [
+                    {"original": c.original, "corrected": c.corrected,
+                     "category": c.category, "explanation": c.explanation}
+                    for c in check_grammar(raw)[1]
+                ]
+                if rule_corr:
+                    corrections = english_svc._merge_corrections(corrections, rule_corr)
             if corrections:
                 await english_svc.record_corrections(
                     t.session, user.id, corrections, source="voice" if t.is_voice else "chat"
